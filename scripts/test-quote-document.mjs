@@ -126,5 +126,47 @@ check("always a light page, whatever the viewer's theme", [html.includes('<meta 
 check("escapes customer text", quoteDocumentHtml({ ...base, hans: { ...base.hans, party: { name: "<b>X</b>" } } }, opts).includes("&lt;b&gt;X&lt;/b&gt;"), true);
 check("no accidental 'undefined' / 'NaN'", /undefined|NaN/.test(t), false);
 
+console.log("\nTransaction-model quote (AMS Ocean Consol, request of 24 Nov 2026)");
+// As set up in the live price list: CSN Odex / CFS Request / Minimum Month Billing
+// saved as monthly items, plus the registration fee and SCMTR slabs.
+const amsRows = [
+  ...HANS_CATALOGUE.filter((r) => r.code === "AMS01" || r.code === "AMS02"),
+  { code: "X1", name: "CSN Odex Upload", module: "AMS - Ocean Consol", productId: "AMSOcean", pricingModel: "SaaS Subscription", unit: "HBL/MBL", listPrice: 200 },
+  { code: "X2", name: "CFS REQUEST", module: "AMS - Ocean Consol", productId: "AMSOcean", pricingModel: "SaaS Subscription", unit: "HBL/MBL", listPrice: 200 },
+  { code: "X3", name: "Minimum Month Billing", module: "AMS - Ocean Consol", productId: "AMSOcean", pricingModel: "SaaS Subscription", unit: "Per month", listPrice: 1500 },
+];
+const amsCatalog = [{ id: "AMSOcean", name: "AMS - Ocean Consol", modules: [] }, ...catalog];
+const amsSub = (code, name, unit, rate) => ({ productCode: code, name, pricingModel: "SaaS Subscription", unit, qty: 1, months: 12, unitPriceResolved: rate, discountPct: 0, lineTotal: rate * 12 });
+const ams = {
+  ...base, quoteNo: "New quote (preview)",
+  items: [
+    amsSub("X1", "CSN Odex Upload", "HBL/MBL", 200), amsSub("X2", "CFS REQUEST", "HBL/MBL", 200), amsSub("X3", "Minimum Month Billing", "Per month", 1500),
+    { productCode: "AMS02", name: "Ocean Consol Filing (SCMTR)", pricingModel: "Per-transaction", unit: "HBL", qty: 1, months: 1, unitPriceResolved: 800, discountPct: 0, lineTotal: 0 },
+    { productCode: "AMS01", name: "Advanced Manifest System — One-time Registration", pricingModel: "Implementation", qty: 1, months: 1, unitPriceResolved: 5000, discountPct: 0, lineTotal: 5000 },
+  ],
+  hans: { ...base.hans, hostingAsked: false, party: { name: "SPEEDLOG FREIGHT AND LOGISTICS" } },
+};
+const amsOpts = { ...opts, priceRows: amsRows, catalog: amsCatalog };
+const am = quoteDocModel(ams, amsOpts);
+const at = text(quoteDocumentHtml(ams, amsOpts));
+check("recognised as a transaction-model quote", am.transactional, true);
+check("1. subject names the product, not a charge", [at.includes("Subject: Quotation for AMS - Ocean Consol"), at.includes("Quotation for CSN Odex Upload")], [true, false]);
+check("1. header Product and opening line use the product too", [/Product AMS - Ocean Consol Prepared/.test(at), at.includes("quotation for AMS - Ocean Consol for SPEEDLOG"), at.includes("(web-based SaaS)")], [true, true, false]);
+const pos = (s) => at.indexOf(s);
+check("2. one-time registration first, then the other charges", [pos("A One-time charges") > 0, pos("A One-time charges") < pos("B Fixed recurring charges"), pos("B Fixed recurring charges") < pos("C Variable charges")], [true, true, true]);
+check("2. rows numbered in display order", [/A One-time charges 1 Advanced Manifest System/.test(at), /2 CSN Odex Upload/.test(at), /5 Ocean Consol Filing/.test(at)], [true, true, true]);
+check("a monthly unit reads 'Per month'", [/Minimum Month Billing Per month ₹1,500/.test(at), at.includes("per month per month")], [true, false]);
+check("3. no monthly total", at.includes("Total fixed recurring charges per month"), false);
+check("3. no ₹ GST on the monthly charges; GST still disclosed per invoice", [at.includes("GST on fixed recurring charges"), at.includes("GST on monthly and variable charges On each invoice"), at.includes("GST on one-time charges ₹900")], [false, true, true]);
+check("one-time total stays", at.includes("Total one-time charges ₹5,000"), true);
+check("no accidental 'undefined' / 'NaN'", /undefined|NaN/.test(at), false);
+
+console.log("\nSaaS quotes keep their layout");
+const saasT = text(quoteDocumentHtml({ ...base, items: [...base.items, { ...base.items[1], productCode: "OE03", name: "Orbis EDI Pro" }] }, opts));
+check("not transactional", quoteDocModel(base, opts).transactional, false);
+const mixed = { ...ams, items: [...ams.items, { productCode: "OE02", name: "Orbis EDI Intelligent", pricingModel: "SaaS Subscription", qty: 5, months: 12, unitPriceResolved: 2999, discountPct: 0, lineTotal: 2999 * 60 }] };
+check("a SaaS product on the same quote keeps the SaaS layout", quoteDocModel(mixed, { ...amsOpts, priceRows: [...amsRows, ...HANS_CATALOGUE.filter((r) => r.code === "OE02")] }).transactional, false);
+check("fixed recurring first, total and ₹ GST per month kept, one-time last", [saasT.indexOf("A Fixed recurring charges") >= 0, saasT.includes("Total fixed recurring charges per month"), saasT.includes("GST on fixed recurring charges, per month ₹"), saasT.indexOf("Fixed recurring charges") < saasT.indexOf("One-time charges")], [true, true, true, true]);
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
