@@ -99,9 +99,6 @@ export const INIT_PRODUCT_CATALOG = [
   { id:"AMSOcean",     name:"AMS - Ocean Consol", color:"#0369A1", bg:"#F0F9FF", desc:"Ocean Consol Manifest Filing",         modules:[
       {id:"m_amo1", name:"One-time Registration",              type:"Core",    desc:"₹5,000 one time (covers Air and Ocean consol)", mrp:5000, unit:"One time", currency:"INR"},
       {id:"m_amo2", name:"Ocean Consol Filing (SCMTR), per HBL", type:"Core",    desc:"Slab on the month's HBL count: up to 200 ₹800 · 201–500 ₹700 · 501–699 ₹500 · 700 and above ₹400 (whole month at its slab's rate)", mrp:800, unit:"HBL", currency:"INR"},
-      {id:"m_amo3", name:"CSN Odex Upload, per HBL / MBL",   type:"Core",    desc:"₹200 per HBL / MBL, on actual use", mrp:200, unit:"HBL/MBL", currency:"INR"},
-      {id:"m_amo4", name:"CFS Request, per HBL / MBL",        type:"Core",    desc:"₹200 per HBL / MBL, on actual use", mrp:200, unit:"HBL/MBL", currency:"INR"},
-      {id:"m_amo5", name:"Minimum monthly billing",           type:"Core",    desc:"₹1,500 a month minimum on Ocean Consol filing", mrp:1500, unit:"Month", currency:"INR"},
     ] },
   { id:"AMSAir",       name:"AMS - Air Consol",   color:"#0284C7", bg:"#F0F9FF", desc:"Air Consol Manifest Filing",           modules:[
       {id:"m_ama1", name:"One-time Registration",  type:"Core",    desc:"₹5,000 one time (covers Air and Ocean consol)", mrp:5000, unit:"One time", currency:"INR"},

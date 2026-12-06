@@ -390,6 +390,7 @@ function Login({onLogin, orgUsers}) {
               </select>
               <button type="button" onClick={() => onLogin(document.getElementById("local-test-user").value)} style={{ padding: "6px 12px", borderRadius: 6, border: "none", background: "#B45309", color: "#fff", fontWeight: 700, fontSize: 12, cursor: "pointer", whiteSpace: "nowrap", flexShrink: 0 }}>Sign in</button>
             </div>
+            <button type="button" onClick={() => { if (window.confirm("Reset local data? Everything you added in local test mode on this browser is removed, and the app reloads with the sample data and the latest price list from the code.")) { try { localStorage.removeItem("smartcrm_data"); localStorage.removeItem("smartcrm_session"); } catch {} window.location.reload(); } }} style={{ marginTop: 8, padding: 0, border: "none", background: "none", color: "#92400E", textDecoration: "underline", fontSize: 11.5, cursor: "pointer" }}>Reset local data</button>
           </div>
         )}
 
