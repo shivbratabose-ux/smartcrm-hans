@@ -29,6 +29,7 @@ import { slabTable, usageRuleText, poolVolumes, escalatedRates, hasUsageRules } 
 import { revenueShareOf, revenueShareText, shareMode } from "../billing/revenueShare.js";
 import { billingClassOf } from "./commercial.js";
 import { getQuoteTemplate } from "../../data/quoteTemplates.js";
+import { BILLING_PROFILES } from "../../data/billingMasters.js";
 
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
@@ -161,7 +162,9 @@ export function quoteDocModel(quote, opts = {}) {
     const shownDisc = policyPct ? Math.round((1 - (1 - policyPct / 100) * (1 - num(l.discountPct) / 100)) * 10000) / 100 : num(l.discountPct);
     // The customer sees prices, never how they were worked out (no months × rate):
     // decision 21 Nov 2026.
-    const basis = l.soldAs?.mode === "one_time" ? "One-time licence" : oneTime ? "One time" : usage ? `Per ${u || "use"}` : `Per ${u || "unit"} per month`;
+    // A unit that already says "month" (e.g. "Per month") reads "Per month", not "Per per month per month".
+    const uu = u.replace(/^per\s+/i, "");
+    const basis = l.soldAs?.mode === "one_time" ? "One-time licence" : oneTime ? "One time" : usage ? `Per ${uu || "use"}` : /^months?$/i.test(uu) ? "Per month" : `Per ${uu || "unit"} per month`;
     // Billed to the trade (WiseCCS TRS) and hybrid fixed fee: from the price row, else as quoted.
     const rules = row || l.pricing || {};
     const trade = usage && (rules.billTo || l.billTo || l.pricing?.billTo) === "trade";
@@ -195,10 +198,20 @@ export function quoteDocModel(quote, opts = {}) {
   const mainIsPlan = !!main && (subs.includes(main) || (!usage.includes(main) && /licen/i.test(String((quote.items || []).find((it) => it.productCode === main.code)?.pricingModel || ""))));
   const mainRow = main ? rowOf(main.code) : null;
   const gid = mainRow ? groupOf(mainRow, catalog) : "";
-  const product = gid && gid !== SERVICES_GROUP ? catalog.find((p) => p.id === gid) || null : null;
+  // Transaction-model business (billing master default model "per_txn": AMS,
+  // eAWB, WiseTrax): the quote is for the product, whatever lines it carries.
+  const txnIds = new Set((opts.billingProfiles || BILLING_PROFILES).filter((b) => b && !b.retired && b.defaultModelId === "per_txn" && b.productId).map((b) => b.productId));
+  // Only when every product line is transaction-model (shared services may sit
+  // beside it): a SaaS quote with one AMS filing line keeps the SaaS layout.
+  const lineGroups = lines.map((l) => { const r = rowOf(l.code); return r ? groupOf(r, catalog) : ""; }).filter((g) => g && g !== SERVICES_GROUP);
+  const txnGid = lineGroups.length && lineGroups.every((g) => txnIds.has(g)) ? lineGroups[0] : "";
+  const txnProduct = txnGid ? catalog.find((p) => p.id === txnGid) || null : null;
+  const transactional = !!txnProduct;
+  const product = txnProduct || (gid && gid !== SERVICES_GROUP ? catalog.find((p) => p.id === gid) || null : null);
   const pContent = (product && PRODUCT_CONTENT[product.id]) || {};
   const brand = pContent.brand || product?.name || main?.name || "the software";
-  const planName = (mainIsPlan ? main?.name : "") || product?.name || main?.name || "Software";
+  // The quotation's subject: the product for transaction-model quotes (never a charge line).
+  const planName = transactional ? product.name || product.id : (mainIsPlan ? main?.name : "") || product?.name || main?.name || "Software";
   const hosted = quote.hosting !== "Client";
   const validUntil = quote.expiryDate || addDays(quote.createdDate, num(cfg.quoteValidityDays) || 7);
   const customer = h.party?.name || quote.legalName || "";
@@ -236,7 +249,7 @@ export function quoteDocModel(quote, opts = {}) {
   });
   const fillCtx = { product: brand, company: company.name, customer, validUntil: longDate(validUntil) };
   return {
-    company, quote, customer, brand, planName, product, hosted, showDiscount, overallPct, gstPct, mainIsUsage: !!main && usage.includes(main),
+    company, quote, customer, brand, planName, product, transactional, hosted, showDiscount, overallPct, gstPct, mainIsUsage: !!main && usage.includes(main),
     pending: awaitingApproval(quote),
     validUntil,
     to: { contact: h.billing?.billingContactName || quote.billingContactName || "", company: customer, address: String(h.party?.address || quote.billingAddressSnapshot || "").split(/\n|,\s*/).map((s) => s.trim()).filter(Boolean) },
@@ -323,8 +336,10 @@ export function quoteDocumentHtml(quote, opts = {}) {
   const dCell = (l) => (D ? `<td class="r">${l.discountPct ? `${+Number(l.discountPct).toFixed(2)}%` : "—"}</td>` : "");
   const onUse = '<td class="r" colspan="2" style="color:#475569">On actual use</td>';
 
-  // B. Variable charges: the agreed rate and unit only. Never volume × rate.
-  const variableRows = m.usage.map((l) => {
+  // Each section is a function, called in the order it is shown, so section
+  // letters and row numbers run in display order.
+  // Variable charges: the agreed rate and unit only. Never volume × rate.
+  const variableRows = () => m.usage.map((l) => {
     const fx = (r) => (D ? r : r * (1 - l.discountPct / 100));
     const row = l.row;
     const mates = row?.pool ? m.usage.filter((o) => o !== l && String(o.row?.pool || "").trim() === String(row.pool).trim()).map((o) => o.name) : [];
@@ -340,25 +355,28 @@ export function quoteDocumentHtml(quote, opts = {}) {
     return `<tr><td>${++n}</td><td>${esc(l.name)}</td><td>${esc(l.basis)}${row && Number(row.packQty) > 0 ? " beyond the pack" : ""}</td><td class="r">${l.included ? "Included" : shownRate ? inrRate(fx(shownRate)) : "On request"}</td>${dCell(l)}${l.included ? '<td colspan="2"></td>' : onUse}</tr>${notes}`;
   });
 
-  const fixedRows = hasFixed ? [
+  // Transaction-model quotes (AMS etc.) show no monthly total and no ₹ GST on it:
+  // their charges follow the month's actual use (request of 24 Nov 2026).
+  const TX = m.transactional;
+  const fixedRows = () => hasFixed ? [
     secRow("Fixed recurring charges"),
     ...m.subs.map((l) => priceRow(++n, l)),
     ...minimums.map((l) => `<tr><td>${++n}</td><td>${l.fixedFee ? "Fixed monthly fee" : "Minimum billing"}: ${esc(l.name)}</td><td>Per month</td><td></td>${D ? "<td></td>" : ""}<td></td><td class="r">${inr(l.minimum)}</td></tr>`),
-    m.subs.length + minimums.length > 1 ? totRow("Total fixed recurring charges per month", inr(t.subsShown + t.minimums)) : "",
-    D && t.overallSubs > 0.5 ? totRow(`Less: discount ${m.overallPct}%`, "− " + inr(t.overallSubs), "") + totRow("Fixed recurring charges per month after discount", inr(t.netSubs + t.minimums)) : "",
+    !TX && m.subs.length + minimums.length > 1 ? totRow("Total fixed recurring charges per month", inr(t.subsShown + t.minimums)) : "",
+    D && t.overallSubs > 0.5 ? totRow(`Less: discount ${m.overallPct}%`, "− " + inr(t.overallSubs), "") + (TX ? "" : totRow("Fixed recurring charges per month after discount", inr(t.netSubs + t.minimums))) : "",
     t.prepaymentDisc > 0.5 ? totRow(`Prepayment discount ${t.prepaymentPct}% when the subscription term is paid in advance`, "− " + inr(t.prepaymentDisc), "") : "",
   ].join("") : "";
-  const variableSec = m.usage.length ? secRow("Variable charges, billed on actual consumption") + variableRows.join("") : "";
+  const variableSec = () => m.usage.length ? secRow("Variable charges, billed on actual consumption") + variableRows().join("") : "";
   // Billed by Hans to the trade (WiseCCS TRS): the customer pays nothing and receives a revenue share.
   const shares = [...new Map(m.trade.filter((l) => l.revenueShare).map((l) => [JSON.stringify(l.revenueShare.slabs), l.revenueShare])).values()];
   const paidByTrade = '<td class="r" colspan="2" style="color:#475569">Paid by the trade</td>';
-  const tradeSec = m.trade.length ? [
+  const tradeSec = () => m.trade.length ? [
     secRow("Charges billed by Hans Infomatic to the trade (not invoiced to you)"),
     ...m.trade.map((l) => `<tr><td>${++n}</td><td>${esc(l.name)}</td><td>${esc(l.basis)}</td><td class="r">${l.listRate ? inrRate(l.listRate) : "On request"}</td>${D ? "<td></td>" : ""}${paidByTrade}</tr>`),
     ...shares.map((rs) => `<tr><td></td><td colspan="${cols}"><b>Revenue share</b> on the month's combined count of the transactions above (${shareMode(rs) === "volume" ? "the month's count sets one share for the whole month" : "each band of the month's count at its own share"}):</td></tr>`
       + revenueShareText(rs, { operator: m.customer || "you" }).map((t) => `<tr><td></td><td colspan="${cols}" style="padding-left:18px">${esc(t)}</td></tr>`).join("")),
   ].join("") : "";
-  const oneTimeSec = hasOneTimeSec ? [
+  const oneTimeSec = () => hasOneTimeSec ? [
     secRow("One-time charges"),
     ...m.oneTime.map((l) => priceRow(++n, l)),
     hansHosted && !hasCode("AS01") ? noteRow(++n, "Server setup: not applicable, hosted by Hans Infomatic") : "",
@@ -366,15 +384,22 @@ export function quoteDocumentHtml(quote, opts = {}) {
     m.oneTime.length ? totRow("Total one-time charges", inr(t.oneTimeShown)) : "",
     D && t.overallOneTime > 0.5 ? totRow(`Less: discount ${m.overallPct}%`, "− " + inr(t.overallOneTime), "") + totRow("One-time charges after discount", inr(t.netOneTime)) : "",
   ].join("") : "";
-  const amcSec = m.amc ? secRow("Annual maintenance (AMC), billed annually in advance") + m.amc.schedule.map((y) => `<tr><td>${++n}</td><td colspan="${cols - 1}">AMC, contract year ${y.contractYear}</td><td class="r">${inr(y.amount)}</td></tr>`).join("") : "";
+  const amcSec = () => m.amc ? secRow("Annual maintenance (AMC), billed annually in advance") + m.amc.schedule.map((y) => `<tr><td>${++n}</td><td colspan="${cols - 1}">AMC, contract year ${y.contractYear}</td><td class="r">${inr(y.amount)}</td></tr>`).join("") : "";
 
+  // Transaction-model quotes open with the one-time registration, then the charges that follow it.
+  const sections = (TX ? [oneTimeSec, fixedRows, variableSec, tradeSec, amcSec] : [fixedRows, variableSec, tradeSec, oneTimeSec, amcSec]).map((f) => f()).join("");
+  const gstLine = (label, value, muted) => `<tr><td>${++n}</td><td colspan="${cols - 1}">${label}</td><td class="r"${muted ? ' style="color:#475569"' : ""}>${value}</td></tr>`;
+  const gstOneTimeLine = () => (m.oneTime.length ? gstLine("GST on one-time charges", inr(t.gstOneTime)) : "");
+  const gstRows = TX
+    ? gstOneTimeLine() + (hasFixed || m.usage.length ? gstLine(`GST on ${[hasFixed && "monthly", m.usage.length && "variable"].filter(Boolean).join(" and ")} charges`, "On each invoice", true) : "")
+    : (hasFixed ? gstLine("GST on fixed recurring charges, per month", inr(t.gstSubs)) : "")
+      + (m.usage.length ? gstLine("GST on variable charges", "On each invoice", true) : "")
+      + gstOneTimeLine();
   const prices = `
     <table class="pr"><thead><tr><th style="width:26px"></th><th>Description</th><th>Basis</th><th class="r">Rate (₹)</th>${D ? '<th class="r">Discount</th>' : ""}<th class="r">Users / qty</th><th class="r">Amount (₹)</th></tr></thead><tbody>
-      ${fixedRows}${variableSec}${tradeSec}${oneTimeSec}${amcSec}
+      ${sections}
       <tr class="sec"><td></td><td colspan="${cols}">GST at ${m.gstPct}% (charged in addition, as applicable)</td></tr>
-      ${hasFixed ? `<tr><td>${++n}</td><td colspan="${cols - 1}">GST on fixed recurring charges, per month</td><td class="r">${inr(t.gstSubs)}</td></tr>` : ""}
-      ${m.usage.length ? `<tr><td>${++n}</td><td colspan="${cols - 1}">GST on variable charges</td><td class="r" style="color:#475569">On each invoice</td></tr>` : ""}
-      ${m.oneTime.length ? `<tr><td>${++n}</td><td colspan="${cols - 1}">GST on one-time charges</td><td class="r">${inr(t.gstOneTime)}</td></tr>` : ""}
+      ${gstRows}
     </tbody></table>
     ${m.usage.length ? `<div class="note" style="font-style:normal">Variable charges are invoiced on the actual ${m.usage.length > 1 ? "volumes" : "volume"} used in each billing period at the rates above. No volume is committed${minimums.length ? (minimums.every((l) => l.fixedFee) ? "; each month the share of the difference to the fixed fee shown is added or deducted" : " beyond the minimum billing shown") : ""}.</div>` : ""}
     ${m.trade.length ? `<div class="note" style="font-style:normal">Charges billed to the trade are collected by Hans Infomatic from each user's pre-deposit account. At the end of each month Hans Infomatic sends you a revenue share statement of the transactions processed; you invoice your share, which is paid within ${shares.length ? Math.max(...shares.map((rs) => Number(rs.paymentDays) || 15)) : 15} days of receipt of your invoice.</div>` : ""}`;
@@ -398,7 +423,7 @@ export function quoteDocumentHtml(quote, opts = {}) {
         <tr><td>Quotation no.</td><td>${esc(quote.quoteNo || "")}</td></tr>
         <tr><td>Date</td><td>${esc(fmtDate(quote.createdDate))}</td></tr>
         ${m.validUntil ? `<tr><td>Valid until</td><td>${esc(fmtDate(m.validUntil))}</td></tr>` : ""}
-        <tr><td>Product</td><td>${esc(m.planName)}${m.hosted && m.subs.length ? " (web-based SaaS)" : ""}</td></tr>
+        <tr><td>Product</td><td>${esc(m.planName)}${!m.transactional && m.hosted && m.subs.length ? " (web-based SaaS)" : ""}</td></tr>
         ${who.name ? `<tr><td>Prepared by</td><td>${esc(who.name)}</td></tr>` : ""}
         ${contactLine ? `<tr><td>Contact</td><td>${esc(contactLine)}</td></tr>` : ""}
         ${m.pending ? '<tr><td>Status</td><td class="pend">Draft, subject to approval <sup>*</sup></td></tr>' : ""}
