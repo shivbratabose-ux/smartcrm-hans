@@ -161,6 +161,15 @@ check("3. no ₹ GST on the monthly charges; GST still disclosed per invoice", [
 check("one-time total stays", at.includes("Total one-time charges ₹5,000"), true);
 check("no accidental 'undefined' / 'NaN'", /undefined|NaN/.test(at), false);
 
+console.log("\nAMS Ocean Consol price rows in code (per HBL, 6 Dec 2026)");
+const amsRow = (c) => HANS_CATALOGUE.find((r) => r.code === c);
+check("CSN Odex Upload and CFS Request: ₹200 per HBL/MBL, on actual use", ["AMS12", "AMS13"].map((c) => [amsRow(c)?.pricingModel, amsRow(c)?.unit, amsRow(c)?.listPrice, amsRow(c)?.productId]), [["Per-transaction", "HBL/MBL", 200, "AMSOcean"], ["Per-transaction", "HBL/MBL", 200, "AMSOcean"]]);
+check("₹1,500 monthly minimum sits on the Ocean Consol filing", amsRow("AMS02")?.monthlyMinimum, 1500);
+const usageLine = (c) => ({ productCode: c, name: amsRow(c).name, pricingModel: "Per-transaction", unit: amsRow(c).unit, qty: 0, months: 1, unitPriceResolved: amsRow(c).listPrice ?? 800, discountPct: 0, lineTotal: 0, monthlyMinimum: amsRow(c).monthlyMinimum || 0 });
+const real = { ...ams, items: [ams.items[4], usageLine("AMS12"), usageLine("AMS13"), usageLine("AMS02")] };
+const rt = text(quoteDocumentHtml(real, { ...opts, catalog: amsCatalog }));
+check("quote: product subject, per-HBL rows on actual use, minimum shown, no monthly total", [rt.includes("Quotation for AMS - Ocean Consol"), /CSN Odex Upload Per HBL\/MBL ₹200 On actual use/.test(rt), /CFS Request Per HBL\/MBL ₹200 On actual use/.test(rt), rt.includes("Minimum billing: Ocean Consol Filing (SCMTR) Per month ₹1,500"), rt.includes("Total fixed recurring")], [true, true, true, true, false]);
+
 console.log("\nSaaS quotes keep their layout");
 const saasT = text(quoteDocumentHtml({ ...base, items: [...base.items, { ...base.items[1], productCode: "OE03", name: "Orbis EDI Pro" }] }, opts));
 check("not transactional", quoteDocModel(base, opts).transactional, false);
