@@ -17,6 +17,7 @@ import { CSS } from "./styles";
 
 // Supabase integration
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
+import { withLocalTestData } from "./data/localTestData.js";
 import { loadAllData, subscribeToAll, signOut as supabaseSignOut, seedSupabase, insertRecord, updateRecord, deleteRecord, restoreRecord, loadDeleted, loadSettings, saveSettings, saveAiConfig, subscribeToSettings, batchUpsert } from "./lib/db";
 import { DEFAULT_AI_CONFIG } from "./utils/ai";
 
@@ -332,7 +333,9 @@ export default function SmartCRM() {
       commLogs: INIT_COMM_LOGS, events: INIT_EVENTS, updates: INIT_UPDATES, customPermissions: {},
       aiConfig: DEFAULT_AI_CONFIG,
     };
-    return migrateState(base);
+    const st = migrateState(base);
+    // Local test mode (dev server, no Supabase): sample users and records to test with.
+    return import.meta.env.DEV && !isSupabaseConfigured ? withLocalTestData(st) : st;
   }, []);
   const [currentUser,setCurrentUser] = useState(() => loadSession());
 

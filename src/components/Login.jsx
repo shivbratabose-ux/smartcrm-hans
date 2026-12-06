@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { Mail, Lock, Eye, EyeOff, Shield, UserPlus, LogIn, User, ArrowLeft } from "lucide-react";
 import { isSupabaseConfigured, supabase } from "../lib/supabase";
 import { toLocalISODate } from "../utils/helpers";
+import { ROLE_MAP } from "../data/constants";
 
 function Login({onLogin, orgUsers}) {
   const [mode,setMode] = useState("login"); // login | signup | forgot
@@ -374,6 +375,21 @@ function Login({onLogin, orgUsers}) {
         {isSupabaseConfigured && mode==="login" && (
           <div style={s.switchLink} onClick={()=>{setMode("forgot");setErr("");setSuccess("");}}>
             Forgot your password?
+          </div>
+        )}
+
+        {/* Local test mode: only on the developer machine (vite dev server) with no
+            Supabase configured. Never in a production build, never on a live site. */}
+        {import.meta.env.DEV && !isSupabaseConfigured && Array.isArray(orgUsers) && orgUsers.length > 0 && (
+          <div data-testid="local-test-mode" style={{ marginTop: 14, padding: "10px 12px", border: "1px dashed #D97706", borderRadius: 8, background: "#FFFBEB", fontSize: 12, color: "#78350F" }}>
+            <div style={{ fontWeight: 700, marginBottom: 6 }}>Local test mode (no database)</div>
+            <div style={{ marginBottom: 8 }}>Sample data, saved in this browser only. Pick a user to sign in as:</div>
+            <div style={{ display: "flex", gap: 6 }}>
+              <select id="local-test-user" defaultValue={(orgUsers.find(u => /admin/i.test(String(u.role || ""))) || orgUsers[0]).id} style={{ flex: 1, padding: "6px 8px", borderRadius: 6, border: "1px solid #D6D3D1", fontSize: 12 }}>
+                {orgUsers.filter(u => u && u.id && u.active !== false).map(u => <option key={u.id} value={u.id}>{u.name || u.email || u.id}{u.role ? ` · ${ROLE_MAP[u.role]?.name || u.role}` : ""}</option>)}
+              </select>
+              <button type="button" onClick={() => onLogin(document.getElementById("local-test-user").value)} style={{ padding: "6px 12px", borderRadius: 6, border: "none", background: "#B45309", color: "#fff", fontWeight: 700, fontSize: 12, cursor: "pointer", whiteSpace: "nowrap", flexShrink: 0 }}>Sign in</button>
+            </div>
           </div>
         )}
 
