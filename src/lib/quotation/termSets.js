@@ -29,6 +29,11 @@ export const TERMS_PLACEHOLDERS = [
 export const DEFAULT_TC = STANDARD_SECTIONS.terms({ product: "{{product}}", company: "{{company}}", validUntil: "{{validUntil}}" })
   .map(([k, v]) => `${k}. ${v}`).join("\n");
 
+/** OrbisOne terms: the standard ones, with the ICEGATE files in the data hand-over (left off for a customer outside India). */
+export const ORBIS_TC = DEFAULT_TC
+  .replace("in database and PDF format, and then", "in database and PDF format, including ICEGATE files for shipping bills and bills of entry, and then")
+  .replace("Continuity. If fees remain unpaid", "Continuity. If subscription fees remain unpaid");
+
 /** Terms for the AMS filing services (from the GMR Airport AMS quotation, Jul 2025). */
 export const AMS_TC = [
   "Billing. Usage charges are billed on the 1st day of each month, on the actual volume filed in the previous month.",
@@ -48,7 +53,7 @@ export const BUILTIN_TERM_SETS = [
     id: "orbis", name: "OrbisOne products", productIds: ["OrbisOne", "OrbisEDI"], isDefault: false,
     eulaTitle: "OrbisOne terms of use", eulaMode: "link", eulaUrl: "https://orbisone.in/terms.html", eulaBody: "",
     governing: "Use of {{product}} is governed by the OrbisOne terms of use and the subscription agreement and data processing addendum signed on order. The accepted quotation serves as the order.",
-    tc: DEFAULT_TC,
+    tc: ORBIS_TC,
   },
   {
     id: "ams", name: "AMS filing services", productIds: ["AMSOcean", "AMSAir", "AMSIGM"], isDefault: false,

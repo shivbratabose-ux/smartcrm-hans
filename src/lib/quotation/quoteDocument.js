@@ -18,8 +18,14 @@
 //     table with a footnote for the customer (PENDING_NOTE), and cannot be
 //     accepted from it (no accept link).
 //
+//   • Amounts print in the quote's currency. A customer outside India (a
+//     foreign currency, or a billing country other than India) is not shown
+//     GST, and the OrbisOne wording drops the India customs features.
+//
 // Pure: builds an HTML string; no DOM. Tested in scripts/test-quote-document.mjs.
-import { isOneTimeModel } from "./pricingEngine.js";
+import { isOneTimeModel, isInternationalQuote } from "./pricingEngine.js";
+import { orbisPlanContent, currencyWord, inQuoteCurrency, plainAmount } from "./orbisRules.js";
+import { ORBIS_TERMS } from "../../data/orbisQuote.js";
 import { companyOf } from "./company.js";
 import { groupOf, SERVICES_GROUP } from "./productGroups.js";
 import { HOSTING_LABEL } from "./handover.js";
@@ -33,10 +39,20 @@ import { BILLING_PROFILES } from "../../data/billingMasters.js";
 
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
-const inr = (n) => "₹" + Math.round(num(n)).toLocaleString("en-IN");
+const SYMBOLS = { INR: "₹", USD: "$", EUR: "€", GBP: "£" };
+/** "₹", "$", or the code and a space for a currency without a symbol here. */
+export const currencySymbol = (cur) => SYMBOLS[String(cur || "INR").toUpperCase()] || `${String(cur).toUpperCase()} `;
+/** Formatters for a currency: inr = whole amounts, inrRate = unit rates (see below). */
+const moneyFor = (cur = "INR") => {
+  const sym = currencySymbol(cur), loc = String(cur || "INR").toUpperCase() === "INR" ? "en-IN" : "en-US";
+  return {
+    inr: (n) => sym + Math.round(num(n)).toLocaleString(loc),
+    inrRate: (n) => { const v = Math.round(num(n) * 100 + 1e-6) / 100; return sym + v.toLocaleString(loc, { minimumFractionDigits: Number.isInteger(v) ? 0 : 2, maximumFractionDigits: 2 }); },
+  };
+};
 // A unit rate keeps its paise (₹27.50, ₹2.50); whole rupees print without decimals.
 // Half a paisa rounds up even when floating point stores it a hair below (3590.145 → 3,590.15).
-const inrRate = (n) => { const v = Math.round(num(n) * 100 + 1e-6) / 100; return "₹" + v.toLocaleString("en-IN", { minimumFractionDigits: Number.isInteger(v) ? 0 : 2, maximumFractionDigits: 2 }); };
+// (inrRate, from moneyFor above)
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const fmtDate = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || "")); return m ? `${m[3]}-${MONTHS[+m[2] - 1]}-${m[1]}` : String(iso || ""); };
 const longDate = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || "")); return m ? `${+m[3]} ${["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"][+m[2] - 1]} ${m[1]}` : String(iso || ""); };
@@ -114,8 +130,8 @@ function basePlanOf(row, priceRows = []) {
 }
 
 /** Feature list for a plan: written content, else the complete list from its description (with the plans it builds on), else the product's modules. */
-export function featuresOf(row, product, priceRows = [], seen = new Set()) {
-  const pc = row && PLAN_CONTENT[row.code];
+export function featuresOf(row, product, priceRows = [], seen = new Set(), ctx = {}) {
+  const pc = row && (orbisPlanContent(row.code, ctx) || PLAN_CONTENT[row.code]);
   if (pc?.features?.length) return pc.features;
   const own = splitFeatures(String(row?.description || "").replace(/Includes [^.]*\.?/gi, "").replace(/^\s*Everything in (?:the )?.+?(?: plan)?,? plus\s+/i, ""));
   const base = row && !seen.has(row.code) ? basePlanOf(row, priceRows) : null;
@@ -142,6 +158,10 @@ export function quoteDocModel(quote, opts = {}) {
   const showDiscount = !!h.showDiscount;
   const overallPct = Math.min(100, Math.max(0, num(h.overallDiscountPct)));
   const gstPct = num(cfg.gstRatePct) || 18;
+  // The quote's currency, and whether the customer is outside India (no GST).
+  const currency = String(h.currency || quote.currency || "INR").toUpperCase();
+  const international = h.international != null ? !!h.international : isInternationalQuote({ currency, country: h.party?.country });
+  const { inr } = moneyFor(currency);
 
   const lines = (quote.items || []).filter((l) => l && (l.productCode || l.name)).map((l) => {
     const row = rowOf(l.productCode);
@@ -218,24 +238,27 @@ export function quoteDocModel(quote, opts = {}) {
 
   const plan = [];
   if (main) {
-    const pc = PLAN_CONTENT[main.code] || {};
+    const orbis = orbisPlanContent(main.code, { international });
+    const pc = orbis ? { purpose: orbis.purpose, extra: [["Saathi included", orbis.saathi]] } : PLAN_CONTENT[main.code] || {};
     plan.push(["Plan", planName]);
     if (pc.purpose) plan.push(["What it is for", pc.purpose]);
     (pc.extra || []).forEach((r) => plan.push(r));
     if (num(mainRow?.minQty) > 0) plan.push(["Minimum users", `${mainRow.minQty} users`]);
     const d = String(mainRow?.description || "");
-    const gb = /(\d+)\s*GB document storage/i.exec(d); if (gb) plan.push(["Included storage", `${gb[1]} GB, shared by all users of your company`]);
+    const gb = /(\d+)\s*GB document storage/i.exec(d); if (gb) plan.push(["Included storage", hosted ? `${gb[1]} GB, shared by all users of your company` : "Not applicable: your data is stored on your own servers"]);
     const wa = /(\d+)\s*WhatsApp messages/i.exec(d); if (wa) plan.push(["WhatsApp messages included", `${wa[1]} messages a month, shared by all users of your company`]);
     if (quote.hosting && h.hostingAsked !== false) plan.push(["Hosting", HOSTING_LABEL[quote.hosting] || quote.hosting]);
   }
 
   const template = product ? getQuoteTemplate(product.id) : null;
-  const about = pContent.about || (template?.overview?.description ? [template.overview.description] : []);
-  const ctx = { product: brand, customer, validUntil: longDate(validUntil), hosted, billing: h.billingFrequency, company: company.name, city: opts.city || "", paymentTerms: quote.paymentTerms || "", hasSubscription: subs.length > 0, hasOneTime: oneTime.length > 0,
+  // What the rep set for this quote: go-live and training days, training location.
+  const delivery = h.delivery || {};
+  const ctx = { productId: product?.id || "", international, currencyWord: currencyWord(currency), goLiveDays: delivery.goLiveDays, trainingDays: delivery.trainingDays, product: brand, customer, validUntil: longDate(validUntil), hosted, billing: h.billingFrequency, company: company.name, city: delivery.trainingCity || opts.city || "", paymentTerms: quote.paymentTerms || "", hasSubscription: subs.length > 0, hasOneTime: oneTime.length > 0,
     // Structured milestones (name + % of the one-time total), with amounts.
     milestoneText: Array.isArray(h.milestones) && h.milestones.length && oneTime.length
       ? h.milestones.map((ms) => `${num(ms.pct)}% (${inr(sum(oneTime, "net") * num(ms.pct) / 100)}) ${String(ms.name || "").replace(/^./, (c) => c.toLowerCase())}`).join("; ") + "."
       : "" };
+  const about = typeof pContent.about === "function" ? pContent.about(ctx) : pContent.about || (template?.overview?.description ? [template.overview.description] : []);
   const notes = String(h.termsText || quote.terms || "").split(/\n+/).map((s) => s.replace(/^\s*\d+[.)]\s*/, "").trim()).filter(Boolean);
 
   const netOneTime = sum(oneTime, "net"), netSubs = sum(subs, "net");
@@ -248,14 +271,23 @@ export function quoteDocModel(quote, opts = {}) {
     revenueShare: trade.length > 0, hybrid: usage.some((l) => l.fixedFee), subscription: subs.length > 0, usage: usage.length > 0,
   });
   const fillCtx = { product: brand, company: company.name, customer, validUntil: longDate(validUntil) };
+  const planContent = main ? orbisPlanContent(main.code, { international }) || PLAN_CONTENT[main.code] || null : null;
+  // Terms for a customer outside India: no ICEGATE hand-over files, and the
+  // data-retention charge in the quote's currency (OrbisOne Quote Builder v2).
+  const fx = num(quote.exchangeRate) || num((cfg.currencies || []).find((c) => c.code === currency)?.fxToInr) || 0;
+  const retention = inQuoteCurrency(ORBIS_TERMS.retentionPerGbMonth, { international: currency !== "INR", fx, decimals: 2 });
+  const localTerm = (t) => (!international ? t : t
+    .replace(", including ICEGATE files for shipping bills and bills of entry", "")
+    .replace(/\b500 rupees per GB per month/, currency !== "INR" && fx > 0 ? `${plainAmount(retention, currency)} ${currencyWord(currency)} per GB per month` : "500 rupees per GB per month"));
   return {
+    currency, international,
     company, quote, customer, brand, planName, product, transactional, hosted, showDiscount, overallPct, gstPct, mainIsUsage: !!main && usage.includes(main),
     pending: awaitingApproval(quote),
     validUntil,
     to: { contact: h.billing?.billingContactName || quote.billingContactName || "", company: customer, address: String(h.party?.address || quote.billingAddressSnapshot || "").split(/\n|,\s*/).map((s) => s.trim()).filter(Boolean) },
     about, plan,
-    features: main ? featuresOf(mainRow, product, priceRows) : [],
-    featureNote: (main && PLAN_CONTENT[main.code]?.featureNote) || "",
+    features: main ? featuresOf(mainRow, product, priceRows, new Set(), { international }) : [],
+    featureNote: planContent?.featureNote || "",
     oneTime, subs, usage, trade, pools: poolVolumes(quote.items || [], rowOf),
     totals: {
       oneTimeShown: sum(oneTime, "amount"), subsShown: sum(subs, "amount"),
@@ -270,7 +302,7 @@ export function quoteDocModel(quote, opts = {}) {
     implementation: (pContent.sections?.implementation || STANDARD_SECTIONS.implementation)(ctx),
     payment: (pContent.sections?.payment || STANDARD_SECTIONS.payment)(ctx),
     requirements: (pContent.sections?.requirements || STANDARD_SECTIONS.requirements)(ctx),
-    terms: tcLines(termSet, fillCtx),
+    terms: tcLines(termSet, fillCtx).map(localTerm),
     termSetId: termSet?.id || "", billingStructure,
     governing: { label: termSet?.eulaTitle || "terms of use", url: eulaLinkOf(termSet, opts.siteUrl, billingStructure), text: fillTerms(termSet?.governing || "", fillCtx) },
     confidential: CONFIDENTIAL_NOTE({ company: company.name, customer }),
@@ -317,6 +349,8 @@ const kv = (rows) => `<table class="kv"><tbody>${rows.map(([k, v]) => `<tr><td>$
 export function quoteDocumentHtml(quote, opts = {}) {
   const m = quoteDocModel(quote, opts);
   const c = m.company, t = m.totals;
+  const { inr, inrRate } = moneyFor(m.currency);
+  const sym = currencySymbol(m.currency).trim();
   let sec = 0; const H = (title) => `<h2>${++sec}. ${esc(title)}</h2>`;
   const D = m.showDiscount;
   const cols = D ? 6 : 5;
@@ -396,10 +430,11 @@ export function quoteDocumentHtml(quote, opts = {}) {
       + (m.usage.length ? gstLine("GST on variable charges", "On each invoice", true) : "")
       + gstOneTimeLine();
   const prices = `
-    <table class="pr"><thead><tr><th style="width:26px"></th><th>Description</th><th>Basis</th><th class="r">Rate (₹)</th>${D ? '<th class="r">Discount</th>' : ""}<th class="r">Users / qty</th><th class="r">Amount (₹)</th></tr></thead><tbody>
+    <table class="pr"><thead><tr><th style="width:26px"></th><th>Description</th><th>Basis</th><th class="r">Rate (${sym})</th>${D ? '<th class="r">Discount</th>' : ""}<th class="r">Users / qty</th><th class="r">Amount (${sym})</th></tr></thead><tbody>
       ${sections}
-      <tr class="sec"><td></td><td colspan="${cols}">GST at ${m.gstPct}% (charged in addition, as applicable)</td></tr>
-      ${gstRows}
+      ${m.international
+        ? `<tr class="sec"><td></td><td colspan="${cols}">Taxes are not included: they are charged in addition, as applicable</td></tr>`
+        : `<tr class="sec"><td></td><td colspan="${cols}">GST at ${m.gstPct}% (charged in addition, as applicable)</td></tr>${gstRows}`}
     </tbody></table>
     ${m.usage.length ? `<div class="note" style="font-style:normal">Variable charges are invoiced on the actual ${m.usage.length > 1 ? "volumes" : "volume"} used in each billing period at the rates above. No volume is committed${minimums.length ? (minimums.every((l) => l.fixedFee) ? "; each month the share of the difference to the fixed fee shown is added or deducted" : " beyond the minimum billing shown") : ""}.</div>` : ""}
     ${m.trade.length ? `<div class="note" style="font-style:normal">Charges billed to the trade are collected by Hans Infomatic from each user's pre-deposit account. At the end of each month Hans Infomatic sends you a revenue share statement of the transactions processed; you invoice your share, which is paid within ${shares.length ? Math.max(...shares.map((rs) => Number(rs.paymentDays) || 15)) : 15} days of receipt of your invoice.</div>` : ""}`;
@@ -423,7 +458,7 @@ export function quoteDocumentHtml(quote, opts = {}) {
         <tr><td>Quotation no.</td><td>${esc(quote.quoteNo || "")}</td></tr>
         <tr><td>Date</td><td>${esc(fmtDate(quote.createdDate))}</td></tr>
         ${m.validUntil ? `<tr><td>Valid until</td><td>${esc(fmtDate(m.validUntil))}</td></tr>` : ""}
-        <tr><td>Product</td><td>${esc(m.planName)}${!m.transactional && m.hosted && m.subs.length ? " (web-based SaaS)" : ""}</td></tr>
+        <tr><td>Product</td><td>${esc(m.planName)}${!m.transactional && m.subs.length ? (m.hosted ? " (web-based SaaS)" : " (self-hosted)") : ""}</td></tr>
         ${who.name ? `<tr><td>Prepared by</td><td>${esc(who.name)}</td></tr>` : ""}
         ${contactLine ? `<tr><td>Contact</td><td>${esc(contactLine)}</td></tr>` : ""}
         ${m.pending ? '<tr><td>Status</td><td class="pend">Draft, subject to approval <sup>*</sup></td></tr>' : ""}
