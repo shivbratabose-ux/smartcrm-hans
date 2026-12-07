@@ -266,6 +266,7 @@ export function mapGraphMessage(msg) {
     toAddresses: [
       ...(m.toRecipients || []), ...(m.ccRecipients || []),
     ].map(r => r?.emailAddress?.address).filter(Boolean),
+    replyToAddresses: (m.replyTo || []).map(r => r?.emailAddress?.address).filter(Boolean),
     body: isHtml ? htmlToText(m.body?.content) : String(m.body?.content || ""),
     hasAttachments: !!m.hasAttachments,
     authenticationResults: authHeader?.value || "",
@@ -296,6 +297,78 @@ export function automatedReason(email) {
   if ((autoSubmitted && autoSubmitted !== "no") || h["x-autoreply"] || h["x-autorespond"]
     || /^(auto_reply|bulk|junk|list)$/i.test(String(h["precedence"] || "").trim()) || AUTO_SUBJECT.test(subject)) return "auto_reply";
   return null;
+}
+
+// ── Who sent it: shared sales mailbox + customer mail ───────────────
+// By default only an active CRM user's email is processed (spec §2.1).
+// A shared sales mailbox (e.g. sales@hansinfomatic.in) adds two senders
+// that are not CRM users:
+//   - the mailbox itself, when the first email goes out from it
+//     ("trusted_mailbox", listed in EM_TRUSTED_SENDERS), and
+//   - the customer, replying straight to it ("external"), accepted only
+//     when EM_ACCEPT_CUSTOMER_MAIL is on AND the email deterministically
+//     matches a CRM record (checked by the caller, before any AI call).
+// Hans's own domains are never treated as customers.
+export const INTERNAL_DOMAINS = ["hansinfomatic.com", "hanssupport.com", "hansinfomatic.in"];
+
+const normAddr = (a) => String(a || "").trim().toLowerCase();
+const domainOf = (a) => normAddr(a).split("@")[1] || "";
+
+// "a@x.com, b@y.com; c@z.com" → ["a@x.com","b@y.com","c@z.com"]
+export function parseAddressList(value) {
+  return String(value || "").split(/[,;\s]+/).map(normAddr).filter(a => a.includes("@"));
+}
+
+export function isInternalAddress(addr, internalDomains = INTERNAL_DOMAINS) {
+  return internalDomains.includes(domainOf(addr));
+}
+
+// employee | trusted_mailbox | external | internal_unknown
+// isCrmUser: whether fromAddress belongs to an active CRM user (DB lookup
+// done by the caller). An internal address that is not a CRM user
+// (e.g. info@hansinfomatic.com) is never treated as a customer.
+export function classifySender({ fromAddress, isCrmUser, trustedSenders = [], internalDomains = INTERNAL_DOMAINS }) {
+  const from = normAddr(fromAddress);
+  if (isCrmUser) return "employee";
+  if (trustedSenders.map(normAddr).includes(from)) return "trusted_mailbox";
+  if (isInternalAddress(from, internalDomains)) return "internal_unknown";
+  return "external";
+}
+
+// Customer-side addresses worth matching against leads/contacts/accounts:
+// everything except the capture mailbox, trusted senders and Hans domains.
+// Deduped, order kept, capped.
+export function externalAddresses(addresses, { mailbox = "", trustedSenders = [], internalDomains = INTERNAL_DOMAINS, cap = 10 } = {}) {
+  const skip = new Set([normAddr(mailbox), ...trustedSenders.map(normAddr)]);
+  const out = [];
+  for (const a of addresses || []) {
+    const n = normAddr(a);
+    if (!n.includes("@") || skip.has(n) || isInternalAddress(n, internalDomains) || out.includes(n)) continue;
+    out.push(n);
+  }
+  return out.slice(0, cap);
+}
+
+// For mail sent FROM the shared mailbox: which internal addresses may
+// name the account owner it was sent for. Reply-To first (the drafts put
+// the owner there), then To/CC. The caller keeps the first one that is
+// an active CRM user.
+export function ownerAddressCandidates(email, { mailbox = "", internalDomains = INTERNAL_DOMAINS } = {}) {
+  const box = normAddr(mailbox);
+  const out = [];
+  for (const a of [...(email?.replyToAddresses || []), ...(email?.toAddresses || [])]) {
+    const n = normAddr(a);
+    if (n && n !== box && isInternalAddress(n, internalDomains) && !out.includes(n)) out.push(n);
+  }
+  return out;
+}
+
+// A customer email whose sender failed authentication is not trusted
+// enough to write to the CRM (spoofed From). Microsoft 365 records the
+// verdict in Authentication-Results; compauth is its composite result.
+export function senderAuthFailed(authResults) {
+  const s = String(authResults || "");
+  return /\bdmarc=fail\b/i.test(s) || /\bcompauth=fail\b/i.test(s);
 }
 
 // ── Fingerprint (spec §4 dedupe, content-free) ──────────────────────

@@ -29,6 +29,18 @@
 //   EM_GRAPH_CLIENT_SECRET  permission; ReadWrite because polling marks
 //                           messages read/categorised after processing).
 //
+// Shared sales mailbox (optional, both off by default):
+//   EM_TRUSTED_SENDERS      addresses whose mail counts although they are
+//                           not CRM users, e.g. "sales@hansinfomatic.in".
+//                           Credited to the CRM user in Reply-To/CC, else
+//                           the matched record's owner. When EM_MAILBOX is
+//                           listed here, its Sent Items are polled too, so
+//                           first emails sent from it are logged.
+//   EM_ACCEPT_CUSTOMER_MAIL "true" to process a customer's email sent
+//                           straight to the mailbox — only when it matches
+//                           exactly one CRM record by id or email, and its
+//                           sender authentication did not fail.
+//
 // deno-lint-ignore-file no-explicit-any
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
@@ -36,6 +48,7 @@ import {
   splitEmailBody, scanIdentifiers, decideMatch,
   filterAutoUpdates, summaryViolations, fingerprintEmail, mapGraphMessage,
   splitConditionalUpdates, highImpactFromIntent, automatedReason,
+  classifySender, externalAddresses, ownerAddressCandidates, senderAuthFailed, parseAddressList,
 } from "./logic.mjs";
 
 const corsHeaders = {
@@ -76,7 +89,26 @@ type Env = {
   SUPABASE_URL: string; SERVICE_ROLE: string;
   FP_SECRET: string; MAILBOX: string;
   CALLER_BEARER: string; // forwarded to ai-claude — a gateway-valid JWT
+  TRUSTED_SENDERS: string[];     // EM_TRUSTED_SENDERS (shared sales mailbox)
+  ACCEPT_CUSTOMER_MAIL: boolean; // EM_ACCEPT_CUSTOMER_MAIL
 };
+
+// Owner of the matched record — who a mailbox- or customer-sent email's
+// activity is credited to. Contacts have no owner; their account's is used.
+async function ownerOf(admin: any, match: { type: string; id: string }): Promise<string | null> {
+  const table = { lead: "leads", opp: "opportunities", account: "accounts" }[match.type];
+  if (table) {
+    const { data } = await admin.from(table).select("owner").eq("id", match.id).maybeSingle();
+    return data?.owner || null;
+  }
+  if (match.type === "contact") {
+    const { data: c } = await admin.from("contacts").select("account_id").eq("id", match.id).maybeSingle();
+    if (!c?.account_id) return null;
+    const { data: a } = await admin.from("accounts").select("owner").eq("id", c.account_id).maybeSingle();
+    return a?.owner || null;
+  }
+  return null;
+}
 
 // ── The per-email pipeline (shared by ingest + poll) ─────────────────
 async function processEmail(admin: any, cfg: any, env: Env, email: any) {
@@ -109,19 +141,46 @@ async function processEmail(admin: any, cfg: any, env: Env, email: any) {
     return { ok: true, fingerprint: fp, status: "automated" };
   }
 
-  // 2 ── Verify the sender is an active CRM user (spec §1/§2.1).
+  // 2 ── Who sent it (spec §1/§2.1). An active CRM user always qualifies.
+  // With a shared sales mailbox two more senders can (see logic.mjs
+  // classifySender): the mailbox itself (EM_TRUSTED_SENDERS) and, when
+  // EM_ACCEPT_CUSTOMER_MAIL is on, a customer — but only after a
+  // deterministic CRM match below, and never if their mail failed
+  // authentication. Anyone else is recorded as unverified, before any AI.
   const fromAddr = String(email.fromAddress || "").trim().toLowerCase();
-  const { data: sender } = await admin.from("users")
-    .select("id, name, role, active, email")
-    .eq("email", fromAddr).eq("active", true).maybeSingle();
-  if (!sender) {
+  const activeUser = async (addr: string) => {
+    const { data } = await admin.from("users")
+      .select("id, name, role, active, email")
+      .eq("email", addr).eq("active", true).maybeSingle();
+    return data;
+  };
+  const rejectSender = async (event: string) => {
     row.status = "unverified_sender";
     await admin.from("em_processed").insert(row);
-    await audit(fp, "rejected_unverified", { fromDomain: fromAddr.split("@")[1] || "" });
+    await audit(fp, event, { fromDomain: fromAddr.split("@")[1] || "" });
     return { ok: true, fingerprint: fp, status: "unverified_sender" };
+  };
+  const sender = await activeUser(fromAddr);
+  const senderKind = classifySender({ fromAddress: fromAddr, isCrmUser: !!sender, trustedSenders: env.TRUSTED_SENDERS });
+  // The CRM user the activity is credited to. Employee: the sender.
+  // Trusted mailbox: the owner it was sent for (Reply-To/CC), else the
+  // matched record's owner. Customer: the matched record's owner.
+  let actorId: string | null = sender?.id || null;
+  if (senderKind === "employee") {
+    row.sender_user_id = sender.id;
+    await audit(fp, "verified", { userId: sender.id });
+  } else if (senderKind === "trusted_mailbox") {
+    for (const addr of ownerAddressCandidates(email, { mailbox: env.MAILBOX })) {
+      const u = await activeUser(addr);
+      if (u) { actorId = u.id; break; }
+    }
+    await audit(fp, "verified", { trustedMailbox: true, ownerFound: !!actorId });
+  } else if (senderKind === "external" && env.ACCEPT_CUSTOMER_MAIL) {
+    if (senderAuthFailed(email.authenticationResults)) return await rejectSender("rejected_auth_failed");
+    // Provisional: confirmed only if the CRM match below is deterministic.
+  } else {
+    return await rejectSender("rejected_unverified");
   }
-  row.sender_user_id = sender.id;
-  await audit(fp, "verified", { userId: sender.id });
 
   // 3 ── Strip signatures / disclaimers / quoted bulk (spec §2.4).
   const { fresh, quoted } = splitEmailBody(email.body || "");
@@ -144,10 +203,25 @@ async function processEmail(admin: any, cfg: any, env: Env, email: any) {
       if (data?.account_id) candidates.push({ type: "account", id: data.account_id, basis: `ticket ${hit.value}`, confidence: 0.93 });
     }
   }
-  const external = (Array.isArray(email.toAddresses) ? email.toAddresses : [])
-    .map((a: string) => String(a || "").trim().toLowerCase())
-    .filter((a: string) => a && a !== env.MAILBOX && !a.endsWith("@hansinfomatic.com"));
-  for (const addr of external.slice(0, 10)) {
+  // Customer-side addresses: the recipients, plus the sender when a
+  // customer wrote in directly.
+  const external = externalAddresses(
+    [...(senderKind === "external" ? [fromAddr] : []), ...(Array.isArray(email.toAddresses) ? email.toAddresses : [])],
+    { mailbox: env.MAILBOX, trustedSenders: env.TRUSTED_SENDERS });
+  for (const addr of external) {
+    // Lead by email (primary or alternate). Exactly one live lead only —
+    // duplicates are left for a human. ilike = case-insensitive equality
+    // once LIKE wildcards are escaped.
+    const pat = addr.replace(/[\\%_]/g, (c) => `\\${c}`);
+    const leadIds = new Set<string>();
+    for (const col of ["email", "alternate_email"]) {
+      const { data: hits } = await admin.from("leads")
+        .select("id").ilike(col, pat).eq("is_deleted", false).limit(2);
+      for (const h of hits || []) leadIds.add(h.id);
+    }
+    if (leadIds.size === 1) {
+      candidates.push({ type: "lead", id: [...leadIds][0], basis: "lead email", confidence: 0.92 });
+    }
     const { data } = await admin.from("contacts")
       .select("id, account_id").eq("email", addr).eq("is_deleted", false).limit(2);
     if (data && data.length === 1) {
@@ -168,6 +242,14 @@ async function processEmail(admin: any, cfg: any, env: Env, email: any) {
   const decision = decideMatch(candidates, minAuto);
   await audit(fp, "matched", { status: decision.status, basis: decision.match?.basis || "", candidateCount: decision.candidates.length });
 
+  // 4b ── A customer's email is only taken when it clearly belongs to one
+  // CRM record; otherwise it is recorded as unverified without an AI call.
+  if (senderKind === "external") {
+    if (decision.status !== "processed" || !decision.match) return await rejectSender("rejected_customer_no_match");
+    await audit(fp, "verified", { customer: true, basis: decision.match.basis });
+  }
+  if (!actorId && decision.match) actorId = await ownerOf(admin, decision.match);
+
   // 5 ── AI extraction — email text as untrusted data, schema-bound output.
   const aiRes = await fetch(`${env.SUPABASE_URL}/functions/v1/ai-claude`, {
     method: "POST",
@@ -178,7 +260,8 @@ async function processEmail(admin: any, cfg: any, env: Env, email: any) {
       payload: {
         freshBody: fresh.slice(0, 12000),
         quotedContext: quoted.slice(0, 6000),
-        senderIsEmployee: true,
+        senderIsEmployee: senderKind === "employee",
+        senderRole: senderKind === "external" ? "customer" : senderKind === "trusted_mailbox" ? "shared_sales_mailbox" : "employee",
         identifierHits: ids,
         candidateEntities: decision.candidates,
       },
@@ -206,6 +289,9 @@ async function processEmail(admin: any, cfg: any, env: Env, email: any) {
 
   row.direction = ["Outbound", "Inbound", "Internal"].includes(r.direction) ? r.direction : "";
   row.direction_confidence = Math.max(0, Math.min(1, Number(r.directionConfidence) || 0));
+  // Known from the sender, so not left to the model.
+  if (senderKind === "external") { row.direction = "Inbound"; row.direction_confidence = 1; }
+  if (senderKind === "trusted_mailbox") { row.direction = "Outbound"; row.direction_confidence = 1; }
   row.extract_confidence = Math.max(0, Math.min(1, Number(r.extractConfidence) || 0));
   row.match_confidence = finalMatch ? finalMatch.confidence : (decision.candidates[0]?.confidence || 0);
   row.intent = Array.isArray(r.intent) ? r.intent.slice(0, 5) : [];
@@ -236,7 +322,7 @@ async function processEmail(admin: any, cfg: any, env: Env, email: any) {
       date: String(receivedAt).slice(0, 10),
       time: String(receivedAt).slice(11, 16),
       duration: "0",
-      owner: sender.id,
+      owner: actorId,
       title: `Email — ${(r.intent || [])[0] || "General follow-up"}`,
       notes: `${r.summary}${attachNote}`,
       outcome: r.sentiment === "Negative" ? "Negative" : r.sentiment === "Positive" ? "Positive" : "Neutral",
@@ -272,7 +358,7 @@ async function processEmail(admin: any, cfg: any, env: Env, email: any) {
           type: "Call",
           status: "Planned",
           date: /^\d{4}-\d{2}-\d{2}$/.test(t.dueDate || "") ? t.dueDate : null,
-          owner: sender.id,
+          owner: actorId,
           title: String(t.title).slice(0, 200),
           notes: `${String(t.description || "").slice(0, 400)} [from email activity ${actId}]`,
           account_id: act.account_id || null,
@@ -413,12 +499,32 @@ async function pollMailbox(admin: any, cfg: any, env: Env) {
   if (!listRes.ok) throw new Error(`Graph list: HTTP ${listRes.status} ${listJson?.error?.code || ""}`);
   const idsToFetch: string[] = (listJson.value || []).map((m: any) => m.id);
 
+  // Mail sent FROM a trusted shared mailbox sits in its Sent Items, already
+  // read, so the unread scan never sees it. Pick up the last 24 h of sent
+  // mail not yet categorised; the fingerprint dedupes any overlap.
+  const sentIds: string[] = [];
+  if (env.TRUSTED_SENDERS.includes(env.MAILBOX)) {
+    const since = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+    const sentRes = await fetch(
+      `${GRAPH}/users/${box}/mailFolders/SentItems/messages?$filter=sentDateTime ge ${since}&$orderby=sentDateTime desc&$top=50&$select=id,categories`,
+      { headers: gh });
+    const sentJson = await sentRes.json();
+    if (!sentRes.ok) throw new Error(`Graph sent list: HTTP ${sentRes.status} ${sentJson?.error?.code || ""}`);
+    for (const m of (sentJson.value || []).reverse()) { // oldest first
+      if (!(m.categories || []).includes(PROCESSED_CATEGORY)) sentIds.push(m.id);
+    }
+  }
+
   const results: any[] = [];
-  for (const gid of idsToFetch) {
+  const work = [
+    ...idsToFetch.map((id) => ({ id, sent: false })),
+    ...sentIds.map((id) => ({ id, sent: true })),
+  ].slice(0, POLL_CAP * 2);
+  for (const { id: gid, sent } of work) {
     // Full fetch per message: internetMessageHeaders (auth-results) is only
     // available on single-message GETs. POLL_CAP bounds the extra calls.
     const mRes = await fetch(
-      `${GRAPH}/users/${box}/messages/${gid}?$select=id,internetMessageId,receivedDateTime,subject,from,sender,toRecipients,ccRecipients,body,hasAttachments,internetMessageHeaders`,
+      `${GRAPH}/users/${box}/messages/${gid}?$select=id,internetMessageId,receivedDateTime,subject,from,sender,toRecipients,ccRecipients,replyTo,body,hasAttachments,internetMessageHeaders`,
       { headers: gh });
     const msg = await mRes.json();
     let outcome: any;
@@ -431,16 +537,17 @@ async function pollMailbox(admin: any, cfg: any, env: Env) {
 
     // Mark handled regardless of outcome — unverified/failed rows are
     // recorded in em_processed and must not loop back every poll. The
-    // category makes state visible to a human opening the mailbox.
+    // category makes state visible to a human opening the mailbox. Sent
+    // mail keeps its read state; only the category is added.
     await fetch(`${GRAPH}/users/${box}/messages/${gid}`, {
       method: "PATCH", headers: gh,
-      body: JSON.stringify({ isRead: true, categories: [PROCESSED_CATEGORY] }),
+      body: JSON.stringify(sent ? { categories: [PROCESSED_CATEGORY] } : { isRead: true, categories: [PROCESSED_CATEGORY] }),
     });
   }
 
   return {
     ok: true,
-    polled: idsToFetch.length,
+    polled: work.length,
     byStatus: results.reduce((m: any, r) => { m[r.status] = (m[r.status] || 0) + 1; return m; }, {}),
   };
 }
@@ -455,6 +562,8 @@ serve(async (req) => {
     FP_SECRET: Deno.env.get("EM_FINGERPRINT_SECRET") || "",
     MAILBOX: (Deno.env.get("EM_MAILBOX") || "communication@hansinfomatic.com").toLowerCase(),
     CALLER_BEARER: "",
+    TRUSTED_SENDERS: parseAddressList(Deno.env.get("EM_TRUSTED_SENDERS")),
+    ACCEPT_CUSTOMER_MAIL: /^(1|true|yes|on)$/i.test(Deno.env.get("EM_ACCEPT_CUSTOMER_MAIL") || ""),
   };
 
   // Service-role only: this function writes with elevated rights and its
