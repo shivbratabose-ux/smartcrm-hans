@@ -9,6 +9,7 @@ import {
   htmlToText, mapGraphMessage, automatedReason,
   splitConditionalUpdates, highImpactFromIntent, CONDITIONAL_FIELDS,
   parseAddressList, classifySender, externalAddresses, ownerAddressCandidates, senderAuthFailed,
+  replyReminderSettings, replyReminderAction, recordLinkColumn, localDueSlot, escalationTaskId,
 } from "../supabase/functions/em-ingest/logic.mjs";
 
 let pass = 0, fail = 0;
@@ -201,6 +202,34 @@ check("no Reply-To maps to empty list", mapGraphMessage({}).replyToAddresses, []
 check("first-email footer ref is found by the id scan",
   scanIdentifiers("If this isn't a priority...\nRef: FL-2026-1365, FL-2026-1471"),
   [{ type: "lead", value: "FL-2026-1365" }, { type: "lead", value: "FL-2026-1471" }]);
+
+console.log("— reply reminders —");
+check("defaults: 24 h reply, 48 h escalation, escalation off without an address",
+  replyReminderSettings({}),
+  { enabled: true, slaHours: 24, escalateHours: 48, escalateTo: "", escalationEnabled: false });
+check("escalation on with an address (normalised)",
+  replyReminderSettings({ escalateTo: " Shivbrata.Bose@hansinfomatic.com " }).escalationEnabled, true);
+check("escalate-to keeps only the first address",
+  replyReminderSettings({ escalateTo: "a@hansinfomatic.com, b@hansinfomatic.com" }).escalateTo, "a@hansinfomatic.com");
+check("SLA 0 turns reminders and escalation off",
+  replyReminderSettings({ slaHours: "0", escalateTo: "a@hansinfomatic.com" }),
+  { enabled: false, slaHours: 0, escalateHours: 48, escalateTo: "a@hansinfomatic.com", escalationEnabled: false });
+check("garbage hours fall back to defaults",
+  [replyReminderSettings({ slaHours: "abc", escalateHours: "-5" }).slaHours, replyReminderSettings({ slaHours: "abc", escalateHours: "-5" }).escalateHours], [24, 48]);
+check("escalation no later than the reply deadline is off",
+  replyReminderSettings({ slaHours: "24", escalateHours: "24", escalateTo: "a@hansinfomatic.com" }).escalationEnabled, false);
+check("customer email opens a reminder", replyReminderAction("external"), "open");
+check("owner's email closes it", replyReminderAction("employee"), "close");
+check("shared mailbox's email closes it", replyReminderAction("trusted_mailbox"), "close");
+check("unknown internal sender does nothing", replyReminderAction("internal_unknown"), "none");
+check("record link columns",
+  ["lead", "opp", "account", "contact", "ticket"].map(recordLinkColumn),
+  ["lead_id", "opp_id", "account_id", "contact_id", null]);
+check("due 24 h later in IST", localDueSlot("2026-12-07T10:00:00Z", 24), { date: "2026-12-08", time: "15:30" });
+check("late-evening UTC lands on the next IST day", localDueSlot("2026-12-07T20:00:00Z", 0), { date: "2026-12-08", time: "01:30" });
+check("bad timestamp gives no due slot", localDueSlot("not a date", 24), null);
+check("escalation id mirrors the reply task id", escalationTaskId("act_emr_0123456789ab"), "act_eme_0123456789ab");
+check("non-reply task has no escalation id", escalationTaskId("act_emt_0123456789ab_0"), null);
 
 console.log(`\n${fail === 0 ? "ALL PASS" : "FAILURES"} — ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

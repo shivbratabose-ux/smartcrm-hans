@@ -41,6 +41,17 @@
 //                           exactly one CRM record by id or email, and its
 //                           sender authentication did not fail.
 //
+// Reply reminders (need EM_ACCEPT_CUSTOMER_MAIL, since they start from a
+// customer's email):
+//   EM_REPLY_SLA_HOURS      a customer's email opens a "reply" task for the
+//                           record's owner, due this many hours later
+//                           (default 24; "0" turns reminders off). Any
+//                           later email from Hans to that record closes it.
+//   EM_REPLY_ESCALATE_HOURS reply task still open this long after it was
+//                           created (default 48) → an escalation task for
+//   EM_REPLY_ESCALATE_TO    this CRM user's email address (no address = no
+//                           escalation). Checked on every mode:"poll" run.
+//
 // deno-lint-ignore-file no-explicit-any
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
@@ -49,6 +60,8 @@ import {
   filterAutoUpdates, summaryViolations, fingerprintEmail, mapGraphMessage,
   splitConditionalUpdates, highImpactFromIntent, automatedReason,
   classifySender, externalAddresses, ownerAddressCandidates, senderAuthFailed, parseAddressList,
+  replyReminderSettings, replyReminderAction, recordLinkColumn, localDueSlot, escalationTaskId,
+  REPLY_TASK_PREFIX, ESCALATION_TASK_PREFIX,
 } from "./logic.mjs";
 
 const corsHeaders = {
@@ -91,7 +104,128 @@ type Env = {
   CALLER_BEARER: string; // forwarded to ai-claude — a gateway-valid JWT
   TRUSTED_SENDERS: string[];     // EM_TRUSTED_SENDERS (shared sales mailbox)
   ACCEPT_CUSTOMER_MAIL: boolean; // EM_ACCEPT_CUSTOMER_MAIL
+  REPLY: {                       // EM_REPLY_* (reply reminders)
+    enabled: boolean; slaHours: number; escalateHours: number;
+    escalateTo: string; escalationEnabled: boolean;
+  };
 };
+
+// LIKE pattern for an id prefix; "_" escaped so it is not a wildcard.
+const likePrefix = (prefix: string) => `${prefix.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+
+// ── Reply reminders (logic.mjs replyReminderSettings) ─────────────────
+// Runs only for a processed email with a clean match. open: a customer
+// wrote in → one open "reply" task per record for its owner (a second
+// customer email while one is open adds nothing). close: Hans wrote to
+// the customer → every open reply/escalation task on that record is
+// completed. Task text holds dates only, never email content.
+async function applyReplyReminder(
+  admin: any, env: Env,
+  p: { senderKind: string; match: { type: string; id: string }; actorId: string | null;
+       receivedAt: string; act: any; fp: string },
+) {
+  if (!env.REPLY.enabled) return null;
+  const action = replyReminderAction(p.senderKind);
+  const col = recordLinkColumn(p.match.type);
+  if (action === "none" || !col) return null;
+
+  if (action === "close") {
+    // The reply may match a different record than the customer's email
+    // did (the lead by address vs. the opp by an OPP-/quote number), so
+    // close on every record the reply's activity is linked to.
+    const links = (["lead_id", "opp_id", "account_id", "contact_id"] as const)
+      .filter((c) => p.act[c]).map((c) => [c, p.act[c]] as const);
+    let done = 0;
+    for (const [c, v] of links) {
+      for (const prefix of [REPLY_TASK_PREFIX, ESCALATION_TASK_PREFIX]) {
+        const { data } = await admin.from("activities")
+          .update({ status: "Completed", outcome: "Replied", updated_at: new Date().toISOString() })
+          .like("id", likePrefix(prefix)).eq("status", "Planned").eq(c, v)
+          .select("id");
+        done += (data || []).length;
+      }
+    }
+    return done ? { closed: done } : null;
+  }
+
+  if (!p.actorId) return null; // no owner to remind
+  const { data: open } = await admin.from("activities")
+    .select("id").like("id", likePrefix(REPLY_TASK_PREFIX)).eq("status", "Planned")
+    .eq(col, p.match.id).eq("is_deleted", false).limit(1);
+  if (open && open.length) return { alreadyOpen: true };
+
+  const due = localDueSlot(p.receivedAt, env.REPLY.slaHours);
+  const got = localDueSlot(p.receivedAt, 0);
+  const task: any = {
+    id: `${REPLY_TASK_PREFIX}${p.fp.slice(0, 12)}`,
+    type: "Follow-up",
+    status: "Planned",
+    date: due?.date || null,
+    time: due?.time || null,
+    duration: "15",
+    owner: p.actorId,
+    title: "Reply to the customer's email",
+    notes: `Customer email received ${got ? `${got.date} ${got.time}` : ""} IST. Reply within ${env.REPLY.slaHours} h` +
+      (env.REPLY.escalationEnabled ? `; escalated after ${env.REPLY.escalateHours} h.` : ".") +
+      ` Closes automatically when a reply to this customer reaches the CRM mailbox. [from email activity ${p.act.id}]`,
+    account_id: p.act.account_id || null,
+    opp_id: p.act.opp_id || null,
+  };
+  if (p.act.contact_id) task.contact_id = p.act.contact_id;
+  if (p.act.lead_id) task.lead_id = p.act.lead_id;
+  const { error } = await admin.from("activities").insert(task);
+  return error ? { error: error.message.slice(0, 200) } : { opened: task.id };
+}
+
+// Sweep (poll mode): reply tasks still open escalateHours after they were
+// created get one escalation task for EM_REPLY_ESCALATE_TO. The clock is
+// the task's created_at — normally minutes after the customer's email;
+// later only if the poller had a backlog. Deterministic ids make re-runs
+// no-ops.
+async function escalateOverdueReplies(admin: any, env: Env) {
+  if (!env.REPLY.escalationEnabled) return { skipped: "reply escalation off (EM_REPLY_ESCALATE_TO not set)" };
+  const { data: boss } = await admin.from("users")
+    .select("id").eq("email", env.REPLY.escalateTo).eq("active", true).maybeSingle();
+  if (!boss) return { skipped: "EM_REPLY_ESCALATE_TO is not an active CRM user" };
+
+  const cutoff = new Date(Date.now() - env.REPLY.escalateHours * 3600e3).toISOString();
+  const { data: overdue, error } = await admin.from("activities")
+    .select("id, owner, account_id, opp_id, contact_id, lead_id, created_at")
+    .like("id", likePrefix(REPLY_TASK_PREFIX)).eq("status", "Planned").eq("is_deleted", false)
+    .lte("created_at", cutoff).order("created_at", { ascending: true }).limit(50);
+  if (error) return { error: error.message.slice(0, 200) };
+
+  const now = localDueSlot(new Date().toISOString(), 0);
+  let escalated = 0;
+  for (const t of overdue || []) {
+    if (t.owner === boss.id) continue; // the owner's own task already reminds them
+    const id = escalationTaskId(t.id);
+    if (!id) continue;
+    const { data: owner } = await admin.from("users").select("name").eq("id", t.owner).maybeSingle();
+    const esc: any = {
+      id,
+      type: "Follow-up",
+      status: "Planned",
+      date: now?.date || null,
+      time: now?.time || null,
+      duration: "15",
+      owner: boss.id,
+      title: `Escalation: customer email unanswered for ${env.REPLY.escalateHours} h`,
+      notes: `${owner?.name || "The owner"} has not replied to this customer's email. ` +
+        `Closes automatically when a reply reaches the CRM mailbox. [reply task ${t.id}]`,
+      account_id: t.account_id || null,
+      opp_id: t.opp_id || null,
+    };
+    if (t.contact_id) esc.contact_id = t.contact_id;
+    if (t.lead_id) esc.lead_id = t.lead_id;
+    // ignoreDuplicates: an existing escalation (even one completed) stays
+    // as it is; .select() returns only rows actually inserted.
+    const { data: ins, error: ierr } = await admin.from("activities")
+      .upsert(esc, { onConflict: "id", ignoreDuplicates: true }).select("id");
+    if (!ierr && ins && ins.length) escalated++;
+  }
+  return { checked: (overdue || []).length, escalated };
+}
 
 // Owner of the matched record — who a mailbox- or customer-sent email's
 // activity is credited to. Contacts have no owner; their account's is used.
@@ -367,6 +501,12 @@ async function processEmail(admin: any, cfg: any, env: Env, email: any) {
       }
       if (tasks.length) await audit(fp, "tasks_created", { count: tasks.length });
 
+      // Reply reminder: open on a customer's email, close on Hans's reply.
+      const reminder = await applyReplyReminder(admin, env, {
+        senderKind, match: finalMatch!, actorId, receivedAt, act, fp,
+      });
+      if (reminder) await audit(fp, "reply_reminder", reminder);
+
       // E2 ── Allowlisted auto-updates (spec §7 permitted list). Three
       // gates, all in code: filterAutoUpdates' allowlist + confidence,
       // the update must target THE MATCHED RECORD (a model proposing a
@@ -564,6 +704,11 @@ serve(async (req) => {
     CALLER_BEARER: "",
     TRUSTED_SENDERS: parseAddressList(Deno.env.get("EM_TRUSTED_SENDERS")),
     ACCEPT_CUSTOMER_MAIL: /^(1|true|yes|on)$/i.test(Deno.env.get("EM_ACCEPT_CUSTOMER_MAIL") || ""),
+    REPLY: replyReminderSettings({
+      slaHours: Deno.env.get("EM_REPLY_SLA_HOURS"),
+      escalateHours: Deno.env.get("EM_REPLY_ESCALATE_HOURS"),
+      escalateTo: Deno.env.get("EM_REPLY_ESCALATE_TO"),
+    }),
   };
 
   // Service-role only: this function writes with elevated rights and its
@@ -587,7 +732,15 @@ serve(async (req) => {
     if (cfg?.em_paused) return json({ ok: false, skipped: "email agent is PAUSED (agent_config.em_paused)" });
     if (!env.FP_SECRET) return json({ error: "EM_FINGERPRINT_SECRET is not set" }, 503);
 
-    if (mode === "poll") return json(await pollMailbox(admin, cfg, env));
+    if (mode === "poll") {
+      const polled = await pollMailbox(admin, cfg, env);
+      // Escalation sweep rides on the same cron; a failure here must not
+      // hide the poll result.
+      let reminders: any;
+      try { reminders = await escalateOverdueReplies(admin, env); }
+      catch (e) { reminders = { error: (e as Error).message.slice(0, 200) }; }
+      return json({ ...polled, reminders });
+    }
     if (mode !== "ingest") return json({ error: `Unknown mode: ${mode}` }, 400);
     return json(await processEmail(admin, cfg, env, body.email || {}));
   } catch (e) {

@@ -371,6 +371,62 @@ export function senderAuthFailed(authResults) {
   return /\bdmarc=fail\b/i.test(s) || /\bcompauth=fail\b/i.test(s);
 }
 
+// ── Reply reminders (sales-mailbox ground rule 5) ───────────────────
+// A customer's email opens a "reply to the customer" task for the
+// record's owner, due EM_REPLY_SLA_HOURS (24) after it arrived. Any
+// later email from Hans to that record (the owner, a colleague, or the
+// shared mailbox) completes it. Still open after EM_REPLY_ESCALATE_HOURS
+// (48) → an escalation task for EM_REPLY_ESCALATE_TO. Tasks are ordinary
+// Planned activities, so they show in Activities → Overdue and in
+// My Performance → Due today. No email content goes into them.
+export const REPLY_TASK_PREFIX = "act_emr_";
+export const ESCALATION_TASK_PREFIX = "act_eme_";
+
+export function replyReminderSettings({ slaHours, escalateHours, escalateTo } = {}) {
+  const num = (v, d) => {
+    if (v === undefined || v === null || String(v).trim() === "") return d;
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? n : d;
+  };
+  const sla = num(slaHours, 24);
+  const esc = num(escalateHours, 48);
+  const to = parseAddressList(escalateTo)[0] || "";
+  return {
+    enabled: sla > 0,
+    slaHours: sla,
+    escalateHours: esc,
+    escalateTo: to,
+    escalationEnabled: sla > 0 && !!to && esc > sla,
+  };
+}
+
+// open = a customer wrote in; close = Hans wrote to the customer.
+export function replyReminderAction(senderKind) {
+  if (senderKind === "external") return "open";
+  if (senderKind === "employee" || senderKind === "trusted_mailbox") return "close";
+  return "none";
+}
+
+// The activities column that links a task to the matched record.
+export function recordLinkColumn(entityType) {
+  return { lead: "lead_id", opp: "opp_id", account: "account_id", contact: "contact_id" }[entityType] || null;
+}
+
+// Due slot `hours` after an ISO instant, in the CRM's local time
+// (India, UTC+5:30), as the activities table stores it.
+export function localDueSlot(isoTime, hours, tzOffsetMinutes = 330) {
+  const t = Date.parse(String(isoTime || ""));
+  if (!Number.isFinite(t)) return null;
+  const d = new Date(t + Number(hours || 0) * 3600e3 + tzOffsetMinutes * 60e3).toISOString();
+  return { date: d.slice(0, 10), time: d.slice(11, 16) };
+}
+
+// One escalation per reply task, so the sweep can run every poll.
+export function escalationTaskId(replyTaskId) {
+  const s = String(replyTaskId || "");
+  return s.startsWith(REPLY_TASK_PREFIX) ? ESCALATION_TASK_PREFIX + s.slice(REPLY_TASK_PREFIX.length) : null;
+}
+
 // ── Fingerprint (spec §4 dedupe, content-free) ──────────────────────
 // HMAC-SHA256(messageId + "|" + mailbox) via WebCrypto — available in
 // both Deno and Node ≥ 20 as globalThis.crypto.
