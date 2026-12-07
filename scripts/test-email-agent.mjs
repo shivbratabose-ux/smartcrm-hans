@@ -8,6 +8,7 @@ import {
   filterAutoUpdates, summaryViolations, fingerprintEmail, INTENTS,
   htmlToText, mapGraphMessage, automatedReason,
   splitConditionalUpdates, highImpactFromIntent, CONDITIONAL_FIELDS,
+  parseAddressList, classifySender, externalAddresses, ownerAddressCandidates, senderAuthFailed,
 } from "../supabase/functions/em-ingest/logic.mjs";
 
 let pass = 0, fail = 0;
@@ -162,6 +163,44 @@ check("Undeliverable subject", automatedReason(g([], { subject: "Undeliverable: 
 check("SmartCRM's own notification", automatedReason(g([{ name: "X-SmartCRM-Notification", value: "leave" }])), "smartcrm_notification");
 check("only marker headers kept in memory", Object.keys(g([{ name: "Received", value: "x" }, { name: "Auto-Submitted", value: "auto-replied" }]).autoHeaders), ["auto-submitted"]);
 check("subject containing 'reply' mid-line is not automated", automatedReason(g([], { subject: "Please reply with the PO" })), null);
+
+console.log("— shared sales mailbox + customer mail —");
+const SALES = "sales@hansinfomatic.in";
+check("address list parses commas, semicolons, case",
+  parseAddressList(" Sales@HansInfomatic.in; ops@x.com ,not-an-address"), ["sales@hansinfomatic.in", "ops@x.com"]);
+check("empty address list", parseAddressList(undefined), []);
+check("CRM user is an employee whatever the address",
+  classifySender({ fromAddress: "rep@hansinfomatic.com", isCrmUser: true, trustedSenders: [SALES] }), "employee");
+check("listed shared mailbox is trusted",
+  classifySender({ fromAddress: "SALES@hansinfomatic.in", isCrmUser: false, trustedSenders: [SALES] }), "trusted_mailbox");
+check("shared mailbox NOT listed is just an unknown internal sender",
+  classifySender({ fromAddress: SALES, isCrmUser: false, trustedSenders: [] }), "internal_unknown");
+check("non-user on a Hans domain is never a customer",
+  classifySender({ fromAddress: "info@hanssupport.com", isCrmUser: false, trustedSenders: [SALES] }), "internal_unknown");
+check("outside address is external",
+  classifySender({ fromAddress: "anup.bhatnagar@akasaair.com", isCrmUser: false, trustedSenders: [SALES] }), "external");
+check("customer-side addresses drop mailbox, Hans domains, dupes",
+  externalAddresses(["Customer@ABC.com", SALES, "lotak@hansinfomatic.com", "amit@hanssupport.com", "customer@abc.com", "cc@abc.com"],
+    { mailbox: SALES, trustedSenders: [SALES] }),
+  ["customer@abc.com", "cc@abc.com"]);
+check("customer-side addresses capped", externalAddresses(Array.from({ length: 15 }, (_, i) => `p${i}@x.com`)).length, 10);
+check("owner candidates: Reply-To first, then To/CC, internal only, mailbox skipped",
+  ownerAddressCandidates({
+    replyToAddresses: ["Lotak@hansinfomatic.com", SALES],
+    toAddresses: ["anup@akasaair.com", "hansinfo@hansinfomatic.com", "lotak@hansinfomatic.com"],
+  }, { mailbox: SALES }),
+  ["lotak@hansinfomatic.com", "hansinfo@hansinfomatic.com"]);
+check("owner candidates from an empty email", ownerAddressCandidates({}, { mailbox: SALES }), []);
+check("DMARC fail rejects", senderAuthFailed("spf=fail smtp.mailfrom=x.com; dkim=none; dmarc=fail action=none"), true);
+check("Microsoft compauth fail rejects", senderAuthFailed("dmarc=none action=none; compauth=fail reason=001"), true);
+check("passing auth is fine", senderAuthFailed("spf=pass; dkim=pass; dmarc=pass action=none; compauth=pass reason=100"), false);
+check("missing auth header is not a failure", senderAuthFailed(""), false);
+check("Graph Reply-To mapped", mapGraphMessage({ replyTo: [{ emailAddress: { address: "lotak@hansinfomatic.com" } }, { emailAddress: { address: SALES } }] }).replyToAddresses,
+  ["lotak@hansinfomatic.com", SALES]);
+check("no Reply-To maps to empty list", mapGraphMessage({}).replyToAddresses, []);
+check("first-email footer ref is found by the id scan",
+  scanIdentifiers("If this isn't a priority...\nRef: FL-2026-1365, FL-2026-1471"),
+  [{ type: "lead", value: "FL-2026-1365" }, { type: "lead", value: "FL-2026-1471" }]);
 
 console.log(`\n${fail === 0 ? "ALL PASS" : "FAILURES"} — ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
