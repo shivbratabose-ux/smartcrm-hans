@@ -2,25 +2,30 @@
 // Orbis EDI Intelligent quotation DEL/SQ/0035/2627). Product- and plan-specific
 // text lives here; anything not listed is derived from the price list and the
 // Product Catalogue (lib/quotation/quoteDocument.js), never invented.
+// OrbisOne wording follows the OrbisOne Quote Builder v2 workbook (7 Dec 2026);
+// its plans, features and standard terms are in data/orbisQuote.js.
+import { ORBIS_TERMS } from "./orbisQuote.js";
 
-const SAATHI = "Saathi, OrbisOne's AI agents, work alongside your team: they read documents, check filings, watch cut-offs and keep receivables up to date. Your people approve every step, and every action is kept in the audit trail. OrbisOne is delivered as a web-based SaaS service hosted by Hans Infomatic: there is no hardware to buy, and your team works from any modern browser.";
+/** "Quarterly" → "quarterly", "Annual" → "annually": how a billing frequency reads after "billed". */
+export const billedAdverb = (frequency) => ({ monthly: "monthly", quarterly: "quarterly", "half-yearly": "half-yearly", annual: "annually", annually: "annually" }[String(frequency || "Quarterly").trim().toLowerCase()] || String(frequency).trim().toLowerCase());
+const daysOr = (v, fallback) => (Number(v) > 0 ? Math.round(Number(v)) : fallback);
 
-// Keyed by Product Catalogue id.
+// About OrbisOne. `p` = { international, hosted }: outside India the customs wording is left out.
+const orbisAbout = (edi) => (p = {}) => [
+  edi
+    ? "Orbis EDI is the customs clearance edition of OrbisOne, the AI-native freight management ERP from Hans Infomatic. Shipping bills and bills of entry are prepared, checked and filed with ICEGATE from the job, with documents, status and history kept on one record."
+    : `OrbisOne is the AI-native freight management ERP from Hans Infomatic. ${p.international
+      ? "Sales, operations, accounts and customer updates run on one shipment record, from the first enquiry to the final payment collected, so every detail is entered once."
+      : "Sales, operations, customs, accounts and customer updates run on one shipment record, from the first enquiry to the last rupee collected, so every detail is entered once."}`,
+  `Saathi, OrbisOne's AI agents, work alongside your team: they read documents, ${p.international ? "watch cut-offs, send shipment updates" : "check filings, watch cut-offs"} and keep receivables up to date. Your people approve every step, and every action is kept in the audit trail. ${p.hosted === false
+    ? "This quotation is for deployment on your own servers."
+    : "OrbisOne is delivered as a web-based SaaS service hosted by Hans Infomatic: there is no hardware to buy, and your team works from any modern browser."}`,
+];
+
+// Keyed by Product Catalogue id. `about`: paragraphs, or a function of the quote context returning them.
 export const PRODUCT_CONTENT = {
-  OrbisEDI: {
-    brand: "OrbisOne",
-    about: [
-      "Orbis EDI is the customs clearance edition of OrbisOne, the AI-native freight management ERP from Hans Infomatic. Shipping bills, and bills of entry from March 2027, are prepared, checked and filed with ICEGATE from the job, with documents, status and history kept on one record.",
-      SAATHI,
-    ],
-  },
-  OrbisOne: {
-    brand: "OrbisOne",
-    about: [
-      "OrbisOne is the AI-native freight management ERP from Hans Infomatic. Shipments, customs filing, billing and accounts run on one record, with documents, status and history kept together.",
-      SAATHI,
-    ],
-  },
+  OrbisEDI: { brand: "OrbisOne", about: orbisAbout(true) },
+  OrbisOne: { brand: "OrbisOne", about: orbisAbout(false) },
 };
 
 // AMS® (Advanced Manifest System): web-based filing services, billed on use.
@@ -48,36 +53,27 @@ const AMS_SECTIONS = {
 };
 for (const id of ["AMSOcean", "AMSAir", "AMSIGM"]) PRODUCT_CONTENT[id] = { brand: "AMS®", about: AMS_ABOUT, sections: AMS_SECTIONS };
 
-// Keyed by price-row code. `features` replaces the list derived from the row's description.
-export const PLAN_CONTENT = {
-  OE02: {
-    purpose: "Faster customs filing with automation and AI checks",
-    extra: [["Saathi included", "Reader, Checker, Watcher, Messenger and Approval Saathi"]],
-    features: [
-      "Manual shipment and job status update", "Shipping Bill job, checklist and ICEGATE 2.0 filing", "Bill of Entry job and ICEGATE filing (by March 2027)",
-      "Standard EDI checklist, reports and print formats", "Quick Entry", "Single-Excel upload for a complete job", "Automatic e-Sanchit",
-      "Automatic IRN / DRN attachment", "Auto Status Update", "Customs Status Update", "Report Designer", "Duty Calculator",
-      "Automatic compliance checks before filing", "Partner agency (PGA) compliance checks", "AI assistance for compliance and duty check",
-      "Reader Saathi AI document reading (pay per page)",
-    ],
-    featureNote: "Items marked by March 2027 arrive in the next release, by 31 March 2027. Items marked Roadmap are planned for a later release. Exact scope is confirmed in the order.",
-  },
-};
+// Keyed by price-row code: { purpose, extra: [[label, value]], features, featureNote }.
+// `features` replaces the list derived from the row's description.
+// OrbisOne and Orbis EDI plans are not listed here: their content comes from
+// data/orbisQuote.js (lib/quotation/orbisRules.js → orbisPlanContent), because
+// it depends on where the customer is.
+export const PLAN_CONTENT = {};
 
 /** Footnote on every quotation. `p` = { company, customer }. */
 export const CONFIDENTIAL_NOTE = (p) => `Confidential. This quotation, including its prices, rates, discounts, product scope, plan details and terms, is confidential and proprietary information of ${p.company}, shared only with ${p.customer || "the addressee"} to evaluate this proposal. Please do not disclose, copy, publish or forward it, in whole or in part, to any third party (including other vendors, consultants or competitors) without our prior written consent, except to your own employees and advisers who need to know it for this evaluation and are bound by confidentiality obligations no less strict than these. If you have received it in error, please let us know and delete it. These obligations continue whether or not an order is placed, in line with the confidentiality clause of the governing terms.`;
 
-/** Standard sections, used unless a product overrides them. `p` = { product, customer, validUntil, hosted, billing, company, city }. */
+/** Standard sections, used unless a product overrides them. `p` = { product, customer, validUntil, hosted, billing, company, city, goLiveDays, trainingDays }. */
 export const STANDARD_SECTIONS = {
   implementation: (p) => [
-    ["Installation and go-live", "Within 15 working days: set-up, help with migrating master data, configuration and user acceptance sign-off by our onboarding team."],
-    ["User training", `10 days of structured training, 2 hours a day, at your premises${p.city ? ` in ${p.city}` : ""}, covering your users, with training material.`],
+    ["Installation and go-live", `Within ${daysOr(p.goLiveDays, 15)} working days: set-up, help with migrating master data, configuration and user acceptance sign-off by our onboarding team.`],
+    ["User training", `${daysOr(p.trainingDays, 10)} days of structured training, 2 hours a day, at your premises${p.city ? ` in ${p.city}` : ""}, covering your users, with training material.`],
     ["Other locations", "Training at other branches can be arranged; travel and stay are charged at actuals by mutual agreement."],
     ["Support", "Helpdesk from 9:30 am to 6:30 pm, Monday to Saturday, except public holidays. Priority support with a named representative is available as an option."],
   ],
   payment: (p) => [
     p.hasOneTime !== false && ["One-time charges", p.milestoneText || p.paymentTerms || "50% with the purchase order; set-up starts on receipt. 50% on go-live and user acceptance sign-off."],
-    p.hasSubscription && ["Subscription", `Billed ${String(p.billing || "quarterly").toLowerCase()} in advance, starting from go-live.`],
+    p.hasSubscription && ["Subscription", `Billed ${billedAdverb(p.billing)} in advance, starting from go-live.`],
     ["How to pay", `Account-payee cheque, RTGS or NEFT in favour of ${p.company}, payable at New Delhi. Fees once received are not refundable.`],
   ].filter(Boolean),
   requirements: (p) => [
@@ -96,3 +92,29 @@ export const STANDARD_SECTIONS = {
     ["Validity", `This quotation is valid until ${p.validUntil}. Disputes are subject to the jurisdiction of the courts of Delhi, India.`],
   ],
 };
+
+// OrbisOne and Orbis EDI: as the standard sections, with the quote's own
+// go-live and training days, 100% of the one-time charges with the order,
+// wire transfer for a customer outside India, and the self-hosted server need.
+// `p` adds { productId, international, currencyWord }.
+const ORBIS_SECTIONS = {
+  implementation: (p) => [
+    ["Installation and go-live", `Within ${daysOr(p.goLiveDays, ORBIS_TERMS.goLiveDays)} working days: set-up, help with migrating master data, configuration and user acceptance sign-off by our onboarding team.`],
+    ["User training", `${daysOr(p.trainingDays, ORBIS_TERMS.trainingDays)} days of structured training, 2 hours a day, at your premises${p.city ? ` in ${p.city}` : ""}, covering ${p.productId === "OrbisEDI" ? "customs users" : p.international ? "operations and accounts users" : "customs, operations and accounts users"}, with training material.`],
+    ...STANDARD_SECTIONS.implementation(p).slice(2),
+  ],
+  payment: (p) => [
+    p.hasOneTime !== false && ["One-time charges", p.milestoneText || p.paymentTerms || "100% with the purchase order; set-up starts on receipt."],
+    p.hasSubscription && ["Subscription", `Billed ${billedAdverb(p.billing)} in advance, starting from go-live.`],
+    ["How to pay", p.international
+      ? `International wire transfer (SWIFT) in ${p.currencyWord || "US dollars"} to the ${p.company} bank account shown on the invoice. All bank and transfer charges are borne by the customer. Fees once received are not refundable.`
+      : `Account-payee cheque, RTGS or NEFT in favour of ${p.company}, payable at New Delhi. Fees once received are not refundable.`],
+  ].filter(Boolean),
+  requirements: (p) => [
+    STANDARD_SECTIONS.requirements(p)[0],
+    ["Server", p.hosted
+      ? `Not needed: ${p.product} is hosted by Hans Infomatic.`
+      : "Windows Server 2019 or later and SQL Server 2019 or later (Standard or Web), IIS 10 and .NET Framework 4.5 or later, at least 64 GB RAM and a quad-core Xeon processor, two static IP addresses and a 20 Mbps leased line. All software must be original and licensed."],
+  ],
+};
+for (const id of ["OrbisOne", "OrbisEDI"]) PRODUCT_CONTENT[id].sections = ORBIS_SECTIONS;

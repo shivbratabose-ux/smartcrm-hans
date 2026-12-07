@@ -136,7 +136,10 @@ export function effectiveEditionRates(edition, asOf) {
  *                            asOf, segment, currency }
  *   asOf selects the date-effective rate; segment a segment price list;
  *   currency picks an explicit native price (product.currencyPrices) when
- *   set, bypassing FX conversion.
+ *   set, bypassing FX conversion. Outside India (a quote currency other
+ *   than INR) a row with intlUpliftPct adds that % to the India rate before
+ *   conversion and rounds to intlDecimals places (OrbisOne: India rate + 50%
+ *   on the per-user subscription, whole currency units).
  */
 export function resolveUnitPrice(product, opts = {}) {
   if (!product) return { unitPrice: 0, missingRate: true };
@@ -225,7 +228,19 @@ export function resolveUnitPrice(product, opts = {}) {
   if (raw == null && !explicitZero) {
     return { unitPrice: 0, missingRate: true };
   }
+  // International rule of a price row: India rate + uplift, converted, rounded.
+  if (opts.currency && opts.currency !== "INR" && product.intlUpliftPct != null && product.intlUpliftPct !== "") {
+    const f = 10 ** Math.max(0, Math.min(4, Math.round(num(product.intlDecimals))));
+    return { unitPrice: Math.round((num(raw) * (1 + num(product.intlUpliftPct) / 100) / fx) * f + 1e-9) / f, missingRate: false };
+  }
   return { unitPrice: num(raw) / fx, missingRate: false };
+}
+
+/** Is the customer outside India? A quote in a foreign currency, or a billing country that is not India. */
+export function isInternationalQuote({ currency, country } = {}) {
+  if (currency && String(currency).toUpperCase() !== "INR") return true;
+  const c = String(country || "").trim().toLowerCase();
+  return !!c && !["india", "in", "ind", "bharat"].includes(c);
 }
 
 /**
@@ -324,7 +339,8 @@ export function computeGst(taxableBase, customerState, config = QUOTE_CONFIG) {
  * @param {Array}  lines   each with { pricingModel, unitPriceResolved,
  *                          qty, months, discountPct, minMonthFloor }
  * @param {object} header  { customerState, overallDiscountPct,
- *                           prepaymentApplicable, prepaymentDiscountPct }
+ *                           prepaymentApplicable, prepaymentDiscountPct,
+ *                           international }  (international: no GST)
  * @param {object} config  defaults to QUOTE_CONFIG
  */
 export function computeQuote(lines = [], header = {}, config = QUOTE_CONFIG) {
@@ -344,7 +360,10 @@ export function computeQuote(lines = [], header = {}, config = QUOTE_CONFIG) {
   const prepaymentDisc = (subtotal - overallDiscount) * (prepaymentDiscountPct / 100);
 
   const taxableBase = subtotal - overallDiscount - prepaymentDisc; // L37
-  const { cgst, sgst, igst, gstTotal, intraState } = computeGst(taxableBase, header.customerState, config);
+  // A customer outside India is not charged GST (export of services).
+  const { cgst, sgst, igst, gstTotal, intraState } = header.international
+    ? { cgst: 0, sgst: 0, igst: 0, gstTotal: 0, intraState: false }
+    : computeGst(taxableBase, header.customerState, config);
   const grandTotal = taxableBase + gstTotal;                       // L43 (upfront; excludes ALR)
 
   // Licence + ALR (annual support uplift), shown separately, NOT in grandTotal.

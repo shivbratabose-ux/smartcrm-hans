@@ -31,7 +31,7 @@ check("title + quotation no.", [t.includes("QUOTATION"), t.includes("DEL/SQ/0035
 for (const s of ["About OrbisOne", "Your plan", "Features included", "Prices", "Commercial notes", "Implementation, training and support", "Payment terms", "What you need", "Terms and conditions"])
   check(`section: ${s}`, t.includes(s), true);
 check("sections are numbered 1..9", (html.match(/<h2>\d+\. /g) || []).length, 9);
-check("plan features from the written list", t.includes("Bill of Entry job and ICEGATE filing (by March 2027)"), true);
+check("plan features from the written list (Bill of Entry is live)", [t.includes("Bill of Entry job and ICEGATE filing"), t.includes("(by March 2027)")], [true, false]);
 check("minimum users from the price row", t.includes("Minimum users 5 users"), true);
 check("hosted: server setup / DSC not applicable", [t.includes("Server setup: not applicable"), t.includes("DSC server licence: not applicable")], [true, true]);
 check("hosted: no server needed", t.includes("Not needed: OrbisOne is hosted by Hans Infomatic."), true);
@@ -107,8 +107,9 @@ check("normal quote", awaitingApproval({ status: "Sent", approvalStatus: "Not Re
 console.log("\nFallbacks");
 const row = HANS_CATALOGUE.find((r) => r.code === "OE01");
 check("features from the row description", featuresOf(row, null).length >= 3, true);
-const plan = (c) => HANS_CATALOGUE.find((r) => r.code === c);
-const feats = (c) => featuresOf(plan(c), null, HANS_CATALOGUE);
+const generic = HANS_CATALOGUE.map((r) => (/^O[BE]\d/.test(r.code) ? { ...r, code: "X" + r.code } : r));
+const plan = (c) => generic.find((r) => r.code === "X" + c);
+const feats = (c) => featuresOf(plan(c), null, generic);
 check("Essential: its own features", feats("OB01"), ["Shipment & job management", "AWB, BL, CAN, DO", "Freight certificate", "Manual status update & sending", "Normal EDI (Bill of Entry / Shipping Bill) with standard checklist & reports", "Billing", "Invoicing & basic accounting", "Quotations", "Standard reports & basic dashboard"]);
 check("Professional = Essential + advanced accounting", [feats("OB02").length, feats("OB02").slice(-1)], [10, ["Advanced accounting"]]);
 const ent = feats("OB04");
@@ -116,8 +117,8 @@ check("Enterprise lists everything: Essential, Professional, Business and its ow
   [30, "Shipment & job management", true, true, true, ["CCR", "Customs Status Update", "PGA Auto Compliance", "AI Assistance for Compliance & Duty Check", "CENTCOM", "Orbis360 dashboard", "WMS", "Transport"]]);
 check("no 'Everything in …, plus' line and no storage sentence among the features", [ent.some((f) => /everything in|plus /i.test(f)), ent.some((f) => /storage|whatsapp/i.test(f))], [false, false]);
 check("nothing listed twice", new Set(ent.map((f) => f.toLowerCase())).size, ent.length);
-check("labelled sentences stay whole; brackets are not split", featuresOf(plan("OE01"), null, HANS_CATALOGUE).slice(0, 2).map((f) => f.slice(0, 34)), ["Import: Bill of Entry job creation", "Export: Shipping Bill job creation"]);
-check("written feature lists still win", featuresOf(plan("OE02"), null, HANS_CATALOGUE)[0], "Manual shipment and job status update");
+check("labelled sentences stay whole; brackets are not split", featuresOf(plan("OE01"), null, generic).slice(0, 2).map((f) => f.slice(0, 34)), ["Import: Bill of Entry job creation", "Export: Shipping Bill job creation"]);
+check("written feature lists still win", featuresOf(HANS_CATALOGUE.find((r) => r.code === "OE02"), null, HANS_CATALOGUE)[0], "Manual shipment and job status update");
 check("a plan that names an unknown base keeps its own features", featuresOf({ code: "Z1", productId: "Zed", description: "Everything in Nothing, plus Alpha, Beta, Gamma." }, null, HANS_CATALOGUE), ["Alpha", "Beta", "Gamma"]);
 const entQuote = { quoteNo: "E1", createdDate: "2026-11-20", hosting: "Hans", items: [{ productCode: "OB04", name: "Orbis One Enterprise", pricingModel: "SaaS Subscription", billingClass: "subscription", unit: "User", qty: 20, months: 12, unitPriceResolved: 4199, discountPct: 0, lineTotal: 4199 * 20 * 12 }], hans: { party: { name: "Big Forwarder" } } };
 const entHtml = quoteDocumentHtml(entQuote, { ...opts, catalog: [{ id: "OrbisOne", name: "Orbis One", modules: [] }] });
@@ -176,6 +177,56 @@ check("not transactional", quoteDocModel(base, opts).transactional, false);
 const mixed = { ...ams, items: [...ams.items, { productCode: "OE02", name: "Orbis EDI Intelligent", pricingModel: "SaaS Subscription", qty: 5, months: 12, unitPriceResolved: 2999, discountPct: 0, lineTotal: 2999 * 60 }] };
 check("a SaaS product on the same quote keeps the SaaS layout", quoteDocModel(mixed, { ...amsOpts, priceRows: [...amsRows, ...HANS_CATALOGUE.filter((r) => r.code === "OE02")] }).transactional, false);
 check("fixed recurring first, total and ₹ GST per month kept, one-time last", [saasT.indexOf("A Fixed recurring charges") >= 0, saasT.includes("Total fixed recurring charges per month"), saasT.includes("GST on fixed recurring charges, per month ₹"), saasT.indexOf("Fixed recurring charges") < saasT.indexOf("One-time charges")], [true, true, true, true]);
+
+// ── OrbisOne Quote Builder v2 (7 Dec 2026) ──────────────────────────────
+console.log("\nOrbisOne quotation: plan content from the feature matrix");
+const obCatalog = [{ id: "OrbisOne", name: "Orbis One", modules: [] }, { id: "OrbisEDI", name: "Orbis EDI", modules: [] }];
+const obItem = (code, qty, rate, extra = {}) => ({ productCode: code, name: HANS_CATALOGUE.find((r) => r.code === code).name, pricingModel: HANS_CATALOGUE.find((r) => r.code === code).pricingModel, unit: HANS_CATALOGUE.find((r) => r.code === code).unit, qty, months: 12, unitPriceResolved: rate, discountPct: 0, lineTotal: rate * qty * 12, ...extra });
+const biz = { quoteNo: "DEL/SQ/0051/2627", createdDate: "2026-12-07", hosting: "Hans", items: [obItem("OB03", 15, 3799), obItem("OB07", 15, 8000, { months: 1, lineTotal: 120000 })],
+  hans: { party: { name: "Sample Logistics Pvt. Ltd.", country: "India" }, billingFrequency: "Annual", milestones: [{ name: "With the purchase order; set-up starts on receipt", pct: 100 }], delivery: { goLiveDays: 25, trainingDays: 8, trainingCity: "Gurugram" } } };
+const bizOpts = { ...opts, catalog: obCatalog };
+const bm = quoteDocModel(biz, bizOpts);
+const bt = text(quoteDocumentHtml(biz, bizOpts));
+check("what the plan is for and the Saathi included", [bm.plan.find((r) => r[0] === "What it is for")[1], bm.plan.find((r) => r[0] === "Saathi included")[1]], ["Automation, AI agents and event-based shipment updates", "Reader, Watcher, Messenger, Collector and Approval Saathi"]);
+check("Business: 24 features, with the release tag on what is not live", [bm.features.length, bm.features.includes("CRM (by March 2027)"), bm.features.includes("CRM")], [24, true, false]);
+check("the note about release tags is printed", bt.includes("Items marked by March 2027 arrive in the next release"), true);
+check("document reading is Reader Saathi; never OCR", [bm.features.includes("Reader Saathi AI document reading (pay per page)"), /\bOCR\b/.test(bt)], [true, false]);
+const entm = quoteDocModel(entQuote, bizOpts);
+check("Enterprise: Transport is marked Roadmap", [entm.features.includes("Transport (Roadmap)"), entm.features.includes("Warehouse management (simple WMS)"), entm.features.length], [true, true, 32]);
+const essm = quoteDocModel({ ...biz, items: [obItem("OB01", 5, 2999)] }, bizOpts);
+check("Essential: every feature is live, so no release note", [essm.features.length, essm.featureNote, essm.features.some((f) => /Reader Saathi/.test(f))], [11, "", false]);
+check("go-live and training days as set on the quote", [bt.includes("Within 25 working days"), bt.includes("8 days of structured training, 2 hours a day, at your premises in Gurugram, covering customs, operations and accounts users")], [true, true]);
+check("one-time charges: 100% with the purchase order", bt.includes("100% (₹1,20,000) with the purchase order; set-up starts on receipt."), true);
+check("billed annually in advance", bt.includes("Billed annually in advance, starting from go-live."), true);
+check("OrbisOne terms: ICEGATE files in the data hand-over", bt.includes("in database and PDF format, including ICEGATE files for shipping bills and bills of entry, and then delete it securely"), true);
+check("Orbis EDI training covers customs users", text(quoteDocumentHtml(base, opts)).includes("covering customs users, with training material"), true);
+
+console.log("\nOrbisOne quotation: self-hosted");
+const self = { ...biz, hosting: "Client", items: [...biz.items, obItem("OB21", 1, 50000, { months: 1, lineTotal: 50000 }), obItem("OB22", 1, 200000, { months: 1, lineTotal: 200000 })] };
+const st = text(quoteDocumentHtml(self, bizOpts));
+check("product line says self-hosted", [st.includes("Orbis One Business (self-hosted)"), st.includes("web-based SaaS)")], [true, false]);
+check("about text: deployment on your own servers", st.includes("This quotation is for deployment on your own servers."), true);
+check("storage: not applicable", st.includes("Included storage Not applicable: your data is stored on your own servers"), true);
+check("server and DSC setup charged", [st.includes("Server Setup (self-hosted) One time ₹50,000"), st.includes("DSC Server Licence Setup (self-hosted) One time ₹2,00,000"), st.includes("not applicable, hosted by Hans")], [true, true, false]);
+check("server need as in the workbook", st.includes("at least 64 GB RAM and a quad-core Xeon processor, two static IP addresses and a 20 Mbps leased line"), true);
+
+console.log("\nOrbisOne quotation: customer outside India");
+const intl = { ...biz, currency: "USD", exchangeRate: 84, items: [obItem("OB03", 15, 68), obItem("OB07", 15, 95, { months: 1, lineTotal: 1425 }), obItem("OB14", 0, 1.01, { billingClass: "transaction", lineTotal: 0 })],
+  hans: { ...biz.hans, currency: "USD", party: { name: "Sample Freight LLC", country: "UAE" } } };
+const im = quoteDocModel(intl, bizOpts);
+const ih = quoteDocumentHtml(intl, bizOpts);
+const it = text(ih);
+check("international, in US dollars", [im.international, im.currency], [true, "USD"]);
+check("amounts print with $ and no ₹", [it.includes("$68"), it.includes("$1,020"), it.includes("$1.01"), it.includes("₹"), ih.includes("Rate ($)")], [true, true, true, false, true]);
+check("no GST lines; taxes extra", [/GST/.test(it), it.includes("Taxes are not included")], [false, true]);
+check("India customs features are left off", [im.features.some((f) => /ICEGATE|e-Sanchit|Duty Calculator/.test(f)), im.features.length], [false, 19]);
+check("about text without customs", [it.includes("Sales, operations, accounts and customer updates run on one shipment record"), it.includes("check filings")], [true, false]);
+check("training covers operations and accounts users", it.includes("covering operations and accounts users"), true);
+check("payment by wire transfer", it.includes("International wire transfer (SWIFT) in US dollars to the Hans Infomatic Pvt. Ltd. bank account shown on the invoice"), true);
+check("terms: no ICEGATE files, retention in US dollars", [it.includes("ICEGATE"), it.includes("charged at 5.95 US dollars per GB per month")], [false, true]);
+const entIntl = quoteDocModel({ ...intl, items: [obItem("OB04", 20, 75)] }, bizOpts);
+check("Enterprise outside India: its own positioning and Saathi", [entIntl.plan.find((r) => r[0] === "What it is for")[1], entIntl.plan.find((r) => r[0] === "Saathi included")[1]], ["A communication panel, the Orbis360 dashboard, warehouse management and everything in Business", "Reader, Watcher, Messenger, Collector and Approval Saathi"]);
+check("an India quote in rupees is unchanged", [bm.international, bm.currency, bt.includes("GST at 18%")], [false, "INR", true]);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

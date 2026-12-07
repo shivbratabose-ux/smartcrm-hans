@@ -27,8 +27,10 @@ import {
 import {
   resolveUnitPrice, computeLine, computeQuote, isOneTimeModel,
   evaluateDiscountGuardrail, evaluateMarginGuardrail, validateCcsRule, validateWiseHandlingModules,
-  formatQuoteNumber, cardBandIndex,
+  formatQuoteNumber, cardBandIndex, isInternationalQuote,
 } from "../lib/quotation/pricingEngine";
+import { orbisChecks, orbisNotesText, applyOrbisFix, isOrbisPlan } from "../lib/quotation/orbisRules";
+import { ORBIS_TERMS } from "../data/orbisQuote";
 import { computeAmc, amcRules, describeEscalation, amcTermText, LICENCE_MODEL } from "../lib/quotation/amc";
 import { saleTerms, frequencyOf, oneTimeAllowed, oneTimeTermsFor, oneTimeUnitPrice } from "../lib/quotation/saleTerms";
 import { rowOffered, licenceOffered, quoteFrequencies } from "../lib/quotation/billingTypes";
@@ -41,8 +43,16 @@ import { HOSTING_OPTIONS, HOSTING_LABEL } from "../lib/quotation/handover";
 import { quoteProductOptions, rowSections, productsFromOpp, productsFromLines, productIdOfRow, lineForRow, chipLabel, rowPriceHint } from "../lib/quotation/quoteProducts";
 
 const today = () => toLocalISODate();
-const inr = (n) => "₹" + Math.round(Number(n) || 0).toLocaleString("en-IN");
-const inr2 = (n) => "₹" + (Number(n) || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+// Amounts in the quote's currency: inr = whole amounts, inr2 = two decimals.
+const CURRENCY_SYMBOLS = { INR: "₹", USD: "$", EUR: "€", GBP: "£" };
+const moneyIn = (cur = "INR") => {
+  const sym = CURRENCY_SYMBOLS[cur] || `${cur} `, loc = cur === "INR" ? "en-IN" : "en-US";
+  return {
+    inr: (n) => sym + Math.round(Number(n) || 0).toLocaleString(loc),
+    inr2: (n) => sym + (Number(n) || 0).toLocaleString(loc, { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+  };
+};
+const plusDays = (iso, n) => { const d = new Date(`${String(iso).slice(0, 10)}T00:00:00`); d.setDate(d.getDate() + n); return toLocalISODate(d); };
 // Discount / prepayment boxes declare min 0, max 100; typed values are held to that range.
 const pct0to100 = (v) => Math.min(100, Math.max(0, Number(v) || 0));
 
@@ -50,6 +60,8 @@ const BLANK_LINE = { productCode: "", qty: 1, months: 12, discountPct: 0 };
 
 // Default payment milestones for one-time charges (% of the one-time total).
 const ORDER_MILESTONE = [{ name: "With the order", pct: 100 }];
+// OrbisOne: the one-time charges are payable in full with the purchase order.
+const ORBIS_MILESTONE = [{ name: "With the purchase order; set-up starts on receipt", pct: 100 }];
 const DEFAULT_MILESTONES = [
   { name: "With the purchase order", pct: 50 },
   { name: "On go-live and user acceptance sign-off", pct: 50 },
@@ -93,6 +105,7 @@ export default function HansQuoteBuilder({
   const [oppId, setOppId] = useState(editQuote?.oppId || "");
   const [party, setParty] = useState(eh?.party || { name: "", address: "", state: "", gstin: "", country: "" });
   const [currency, setCurrency] = useState(eh?.currency || "INR");
+  const { inr, inr2 } = moneyIn(currency);
   const [billingFrequency, setBillingFrequency] = useState(eh?.billingFrequency || editQuote?.billingFrequency || "Monthly");
   const [selectedPlan, setSelectedPlan] = useState(eh?.plan || "");
   // How the software is sold (Quotation Rules → How software is sold): a
@@ -106,6 +119,12 @@ export default function HansQuoteBuilder({
   const [prepaymentApplicable, setPrepaymentApplicable] = useState(!!eh?.prepaymentApplicable);
   const [prepaymentDiscountPct, setPrepaymentDiscountPct] = useState(eh?.prepaymentDiscountPct ?? config.prepaymentDiscountPctDefault);
   const [notes, setNotes] = useState(editQuote?.notes || "");
+  // Validity in days (blank: the product's standard), and what the quotation
+  // says about delivery: go-live and training days, training location.
+  const [validDays, setValidDays] = useState(eh?.validDays ?? "");
+  const [delivery, setDelivery] = useState({ goLiveDays: "", trainingDays: "", trainingCity: "", ...(eh?.delivery || {}) });
+  // OrbisOne: the rate for users added after go-live (blank: the quoted rate).
+  const [addedUserRate, setAddedUserRate] = useState(eh?.addedUserRate ?? "");
   // AMC terms changed on this quote (empty = the company rules). Any change needs approval.
   const [amcOverrides, setAmcOverrides] = useState(eh?.amc?.overrides || {});
   const [showAmcEdit, setShowAmcEdit] = useState(false);
@@ -120,6 +139,8 @@ export default function HansQuoteBuilder({
       ? (Array.isArray(editQuote.terms) ? editQuote.terms.join("\n") : editQuote.terms)
       : (eh?.termsText || defaultTermsText)
   );
+  // Until the rep edits them, the commercial notes follow the quote (OrbisOne: written from its figures).
+  const [termsTouched, setTermsTouched] = useState(editQuote ? !eh?.termsAuto : false);
   // Billing & tax snapshot — same fields the Custom Quote captures, so the
   // saved quote is complete in the Verify checklist / register / print.
   // Auto-filled from the account on opp-pick; editable.
@@ -364,11 +385,13 @@ export default function HansQuoteBuilder({
     };
   }); }, [frozen, useAgreed, agreedLines, catalog, lines, catByCode, bands, editions, bandFrom, rateCards, config, quoteDate, segment, currency, fxForCurrency, party.country, saleMode, terms, billingFrequency]);
 
+  // A customer outside India: a foreign currency, or a billing country other than India. No GST.
+  const international = isInternationalQuote({ currency, country: party.country });
   const summary = useMemo(() => computeQuote(
     pricedLines.filter(l => !l._empty),
-    { customerState: party.state, overallDiscountPct, prepaymentApplicable, prepaymentDiscountPct },
+    { customerState: party.state, overallDiscountPct, prepaymentApplicable, prepaymentDiscountPct, international },
     config
-  ), [pricedLines, party.state, overallDiscountPct, prepaymentApplicable, prepaymentDiscountPct, config]);
+  ), [pricedLines, party.state, overallDiscountPct, prepaymentApplicable, prepaymentDiscountPct, international, config]);
 
   // ── Guardrails ──────────────────────────────────────────────────────
   const discGuard = evaluateDiscountGuardrail(pricedLines, { overallDiscountPct }, config);
@@ -381,13 +404,37 @@ export default function HansQuoteBuilder({
   const amc = useMemo(() => computeAmc(pricedLines, { config, catalogue, overallDiscountPct, overrides: amcOverrides }), [pricedLines, config, catalogue, overallDiscountPct, amcOverrides]);
   // A component with incomplete configuration can only be quoted with an approver's sign-off.
   const configReasons = pricedLines.filter(l => !l._empty && l.configIssues?.length).map(l => `${l.name || l.productCode}: ${l.configIssues.join(", ")} in the price list`);
-  const needsApproval = discGuard.breached || marginGuard.breached || amc.breached || configReasons.length > 0;
-  const approvalReasons = [...discGuard.reasons, ...marginGuard.reasons, ...amc.deviations, ...configReasons];
+  // ── OrbisOne rules (OrbisOne Quote Builder v2): lib/quotation/orbisRules.js ──
+  const pickedNow = pricedLines.filter(l => !l._empty);
+  const orbisPlanLine = pickedNow.find(l => isOrbisPlan(l.productCode)) || null;
+  const orbisHosting = pickedNow.length === 0 || needsHostingChoice(pickedNow, config) ? hosting : "Hans";
+  // The plan's quoted rate per user per month, after the line and overall discounts.
+  const orbisRate = orbisPlanLine ? Math.round(rateAfterDiscount(orbisPlanLine.unitPriceResolved, orbisPlanLine.discountPct) * (1 - overallDiscountPct / 100) * 100) / 100 : 0;
+  const validFor = Number(validDays) > 0 ? Math.round(Number(validDays)) : orbisPlanLine ? ORBIS_TERMS.validityDays : 0;
+  const goLiveFor = Number(delivery.goLiveDays) > 0 ? Number(delivery.goLiveDays) : orbisPlanLine ? ORBIS_TERMS.goLiveDays : 0;
+  const orbis = orbisChecks({
+    lines: pickedNow, rowOf: (c) => catByCode[c], hosting: orbisHosting, currency, country: party.country, fx: fxForCurrency,
+    billingFrequency, rate: orbisRate, addedUserRate: Number(addedUserRate) || 0, prepaymentApplicable, prepaymentDiscountPct,
+    goLiveDays: goLiveFor, quoteDate, validDays: validFor, today: today(),
+    text: [termsText, notes, ...pickedNow.map(l => l.name)].join("\n"),
+  });
+  const orbisNotes = orbisPlanLine ? orbisNotesText({
+    planCode: orbisPlanLine.productCode, minUsers: orbisPlanLine.minQty, rate: orbisRate, addedUserRate: Number(addedUserRate) || 0,
+    billingFrequency, hosted: orbisHosting !== "Client", international, currency, fx: fxForCurrency, hasAddOns: pickedNow.some(l => l.isVariable),
+  }) : "";
+  // A one-click correction from the checks: add / remove / resize a line, or change the billing frequency.
+  const applyOrbis = (fix) => {
+    const freq = (fix.ops || []).find(o => o.op === "frequency");
+    if (freq) setBillingFrequency(freq.value);
+    setLines(ls => applyOrbisFix(ls, fix.ops, BLANK_LINE));
+  };
+  const needsApproval = discGuard.breached || marginGuard.breached || amc.breached || configReasons.length > 0 || orbis.approvals.length > 0;
+  const approvalReasons = [...discGuard.reasons, ...marginGuard.reasons, ...amc.deviations, ...configReasons, ...orbis.approvals];
   // Which level signs off: by the largest effective discount; margin breaches and
   // "any discount needs management approval" products go to the top level.
   const approvalLevel = requiredApprovalLevel({
     needsApproval, lines: pricedLines.filter(l => !l._empty), overallDiscountPct,
-    topLevel: marginGuard.breached || pricedLines.some(l => l.maxDiscountPct === 0 && Number(l.discountPct) > 0),
+    topLevel: marginGuard.breached || orbis.approvals.length > 0 || pricedLines.some(l => l.maxDiscountPct === 0 && Number(l.discountPct) > 0),
   }, config);
   const hasOneTime = summary.oneTimeSubtotal > 0;
   const picked = pricedLines.filter(l => !l._empty);
@@ -412,9 +459,22 @@ export default function HansQuoteBuilder({
   // billed on use (AMS registration and the like): payable with the order.
   useEffect(() => {
     if (milestonesTouched || picked.length === 0) return;
-    setMilestones((hasSubscription ? (config.defaultMilestones || DEFAULT_MILESTONES) : ORDER_MILESTONE).map(m => ({ ...m })));
+    setMilestones((orbisPlanLine ? ORBIS_MILESTONE : hasSubscription ? (config.defaultMilestones || DEFAULT_MILESTONES) : ORDER_MILESTONE).map(m => ({ ...m })));
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasSubscription, picked.length, milestonesTouched]);
+  }, [hasSubscription, picked.length, milestonesTouched, !!orbisPlanLine]);
+  // The commercial notes follow the quote until the rep edits them: the
+  // OrbisOne notes for an OrbisOne plan, else the standard terms.
+  useEffect(() => {
+    if (termsTouched) return;
+    setTermsText(orbisNotes || defaultTermsText);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [orbisNotes, termsTouched]);
+  // OrbisOne is billed quarterly, half-yearly or annually in advance: a new quote never starts monthly.
+  useEffect(() => {
+    if (editQuote || !orbisPlanLine || ORBIS_TERMS.billingFrequencies.includes(billingFrequency)) return;
+    setBillingFrequency("Quarterly");
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [!!orbisPlanLine, billingFrequency]);
   const milestoneSum = milestones.reduce((t, m) => t + (Number(m.pct) || 0), 0);
   const repriced = startsFrozen && !frozen;
 
@@ -469,6 +529,12 @@ export default function HansQuoteBuilder({
     const round2 = (v) => +(Number(v) || 0).toFixed(2);
     const hans = {
       pricingMode: "hans-engine",
+      international,
+      // Validity, delivery and the OrbisOne added-user rate, as set on this quote.
+      validDays: validFor || null,
+      delivery: { goLiveDays: Number(delivery.goLiveDays) || null, trainingDays: Number(delivery.trainingDays) || null, trainingCity: String(delivery.trainingCity || "").trim() },
+      addedUserRate: Number(addedUserRate) || null,
+      termsAuto: !termsTouched, // the commercial notes were written by the builder, not typed
       party, currency,
       overallDiscountPct, prepaymentApplicable, prepaymentDiscountPct, showDiscount,
       oneTimeSubtotal: round2(summary.oneTimeSubtotal),
@@ -540,6 +606,9 @@ export default function HansQuoteBuilder({
       hosting: hostingValue,
       owner: isEdit ? (editQuote.owner || currentUser) : currentUser,
       createdDate: isEdit ? (editQuote.createdDate || today()) : today(),
+      // Valid until: the quote date plus the validity. A quote already sent keeps
+      // its expiry unless the rep typed a validity.
+      ...(validFor && (!isEdit || Number(validDays) > 0 || (editQuote.status || "Draft") === "Draft") ? { expiryDate: plusDays(isEdit ? (editQuote.createdDate || today()) : today(), validFor) } : {}),
       terms: termsWithAmc, // legacy/register/verify read quote.terms
       ...billingSnapshot,
       items, hans,
@@ -570,8 +639,10 @@ export default function HansQuoteBuilder({
       billingContactName: billing.billingContactName || "",
       hosting: hostingValue, legalName: billing.legalName || party.name || "", pan: billing.pan || "", gstin: party.gstin || "", billingAddressSnapshot: party.address || "",
       createdDate: today(), preparedBy: me?.name || currentUser, notes,
+      currency, exchangeRate: fxForCurrency, ...(validFor ? { expiryDate: plusDays(today(), validFor) } : {}),
       items,
       hans: {
+        international, delivery: { goLiveDays: Number(delivery.goLiveDays) || null, trainingDays: Number(delivery.trainingDays) || null, trainingCity: String(delivery.trainingCity || "").trim() },
         party, currency, intraState: summary.intraState, overallDiscountPct, showDiscount, prepaymentDiscountPct,
         commercialModel: summary.commercialModel, approvalLevel, hostingAsked: hostingNeeded, milestones: hasOneTime ? milestones.filter(m => m.name && Number(m.pct) > 0) : [],
         oneTimeSubtotal: round2(summary.oneTimeSubtotal), recurringSubtotal: round2(summary.recurringSubtotal),
@@ -726,7 +797,7 @@ export default function HansQuoteBuilder({
           <div style={{ padding: 40, textAlign: "center" }}>
             <Check size={40} color="#16A34A" />
             <div style={{ fontSize: 18, fontWeight: 800, marginTop: 10 }}>Quote {saved.quoteNo} saved</div>
-            <div style={{ color: "var(--text3)", fontSize: 13, marginTop: 4 }}>It's in the Quote Register{needsApproval ? " — flagged Approval Required (discount over policy)." : "."}</div>
+            <div style={{ color: "var(--text3)", fontSize: 13, marginTop: 4 }}>It's in the Quote Register{needsApproval ? " — flagged Approval Required." : "."}</div>
             <div style={{ display: "flex", gap: 8, justifyContent: "center", marginTop: 18 }}>
               <button className="btn btn-sec" onClick={() => printHansQuote(saved, docOpts)}>Print / PDF</button>
               <button className="btn btn-primary" onClick={onClose}>Back to Register</button>
@@ -756,6 +827,10 @@ export default function HansQuoteBuilder({
                   <select value={currency} onChange={e => setCurrency(e.target.value)}>
                     {config.currencies.map(c => <option key={c.code} value={c.code}>{c.code}</option>)}
                   </select>
+                </div>
+                <div className="form-group" style={{ width: 110 }}>
+                  <label>Valid for (days)</label>
+                  <input type="number" min={1} value={validDays} placeholder={String(validFor || Number(config.quoteValidityDays) || 7)} onChange={e => setValidDays(e.target.value)} title="How long the quotation stays valid from its date. Blank: the standard." />
                 </div>
               </div>
               <div className="form-row">
@@ -852,7 +927,7 @@ export default function HansQuoteBuilder({
                 {hasSubscription && <span style={{ display: "inline-flex", alignItems: "center", gap: 4, marginLeft: 4 }}>
                   <span style={{ fontSize: 11, color: "var(--text3)", fontWeight: 600 }}>Billed</span>
                   <select value={billingFrequency} onChange={e => setBillingFrequency(e.target.value)} style={{ fontSize: 11, padding: "3px 6px", borderRadius: 6, border: "1px solid var(--border)" }}>
-                    {terms.frequencies.filter(f => (f.enabled && productFreqs.includes(f.id)) || f.id === billingFrequency).map(f => <option key={f.id} value={f.id}>{f.label}{f.discountPct && hasSubscription ? ` (${f.discountPct}% off)` : ""}</option>)}
+                    {terms.frequencies.filter(f => (f.enabled && productFreqs.includes(f.id) && (!orbisPlanLine || ORBIS_TERMS.billingFrequencies.includes(f.id))) || f.id === billingFrequency).map(f => <option key={f.id} value={f.id}>{f.label}{f.discountPct && hasSubscription ? ` (${f.discountPct}% off)` : ""}</option>)}
                   </select>
                 </span>}
                 {saleMode === "one_time" && sellableSubs && <span style={{ fontSize: 11, color: "#9D174D" }}>
@@ -899,16 +974,42 @@ export default function HansQuoteBuilder({
                 </div>
               ))}
 
+              {/* OrbisOne: what the quotation says about added users, go-live and training */}
+              {orbisPlanLine && (
+                <div style={{ border: "1px solid var(--border)", borderRadius: 8, padding: "10px 12px 2px", marginTop: 4 }}>
+                  <div style={{ ...lbl, marginBottom: 6 }}>OrbisOne quote details</div>
+                  <div className="form-row">
+                    <div className="form-group" style={{ flex: 1 }}>
+                      <label>Users added later ({currency} per user / month)</label>
+                      <input type="number" min={0} step="any" value={addedUserRate} placeholder={String(orbisRate)} onChange={e => setAddedUserRate(e.target.value)} title="The rate for users added after go-live. Blank: the quoted rate. A lower rate needs management approval." />
+                    </div>
+                    <div className="form-group" style={{ width: 130 }}>
+                      <label>Go-live (working days)</label>
+                      <input type="number" min={1} value={delivery.goLiveDays} placeholder={String(ORBIS_TERMS.goLiveDays)} onChange={e => setDelivery(d => ({ ...d, goLiveDays: e.target.value }))} />
+                    </div>
+                    <div className="form-group" style={{ width: 110 }}>
+                      <label>Training days</label>
+                      <input type="number" min={1} value={delivery.trainingDays} placeholder={String(ORBIS_TERMS.trainingDays)} onChange={e => setDelivery(d => ({ ...d, trainingDays: e.target.value }))} />
+                    </div>
+                    <div className="form-group" style={{ flex: 1 }}>
+                      <label>Training location</label>
+                      <input value={delivery.trainingCity} placeholder="City of the customer's premises" onChange={e => setDelivery(d => ({ ...d, trainingCity: e.target.value }))} />
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <div className="form-group" style={{ marginTop: 12 }}><label>Notes</label><textarea rows={2} value={notes} onChange={e => setNotes(e.target.value)} /></div>
 
               {/* Terms & conditions — templates + free text + standard-term chips */}
-              <div style={{ marginTop: 12 }}>
-                <div style={{ ...lbl, marginBottom: 6 }}>Terms &amp; conditions</div>
+              <div style={{ marginTop: 12 }} onChangeCapture={() => setTermsTouched(true)} onClickCapture={(e) => { if (e.target.closest("button")) setTermsTouched(true); }}>
+                <div style={{ ...lbl, marginBottom: 6 }}>Terms &amp; conditions{orbisPlanLine && !termsTouched ? <span style={{ fontWeight: 500, textTransform: "none", letterSpacing: 0 }}> · OrbisOne commercial notes, written from this quote</span> : null}</div>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
                   {TC_TEMPLATES.map(t => (
                     <button key={t.id} type="button" className="btn btn-sec btn-xs" onClick={() => setTermsText(t.body)}>{t.name}</button>
                   ))}
                   <button type="button" className="btn btn-sec btn-xs" style={{ color: "#DC2626" }} onClick={() => setTermsText("")}>Clear</button>
+                  {orbisPlanLine && termsTouched && <button type="button" className="btn btn-sec btn-xs" title="Replace the text below with the standard OrbisOne commercial notes for this quote" onClick={() => setTermsTouched(false)}>OrbisOne notes</button>}
                 </div>
                 <textarea rows={6} value={termsText} onChange={e => setTermsText(e.target.value)} placeholder="Pick a template above or type your own terms…" style={{ ...fieldStyle, resize: "vertical", fontFamily: "monospace", lineHeight: 1.5 }} />
                 <div style={{ ...lbl, margin: "8px 0 4px" }}>Standard terms (click to add)</div>
@@ -923,7 +1024,7 @@ export default function HansQuoteBuilder({
             {/* RIGHT: live summary + guardrails */}
             <div>
               <div style={{ background: "var(--s1)", border: "1px solid var(--border)", borderRadius: 10, padding: 14 }}>
-                <div style={lbl}>Summary {summary.intraState ? "· intra-state (CGST+SGST)" : "· inter-state (IGST)"}</div>
+                <div style={lbl}>Summary {international ? "· outside India (no GST)" : summary.intraState ? "· intra-state (CGST+SGST)" : "· inter-state (IGST)"}</div>
                 <div style={{ fontSize: 11.5, marginBottom: 4 }}><span style={{ background: "#EEF2FF", color: "#4338CA", fontWeight: 700, padding: "2px 8px", borderRadius: 10 }}>{summary.commercialModel?.label || "Not classified"}</span></div>
                 {sumRow("One-time subtotal", inr(summary.oneTimeSubtotal))}
                 {sumRow("Fixed recurring subtotal", inr(summary.recurringSubtotal))}
@@ -1023,6 +1124,23 @@ export default function HansQuoteBuilder({
                   </label>
                 )}
                 {needsApproval && <Banner color="#B45309" bg="#FFFBEB" icon={<AlertTriangle size={14} />} text={`Approval required${approvalLevel ? ` (${approvalLevel.label}${approvalLevel.discountPct ? `, discount ${approvalLevel.discountPct}%` : ""})` : ""} — ${approvalReasons.join("; ")}`} />}
+                {(orbis.warnings.length > 0 || orbis.info.length > 0) && (
+                  <div style={{ border: "1px solid var(--border)", borderRadius: 8, padding: "8px 10px", fontSize: 11.5 }}>
+                    <div style={{ fontWeight: 700, fontSize: 12, marginBottom: 4 }}>OrbisOne checks before sending</div>
+                    {orbis.warnings.map((w, i) => (
+                      <div key={`w${i}`} style={{ display: "flex", gap: 6, alignItems: "flex-start", color: "#B45309", fontWeight: 600, padding: "3px 0" }}>
+                        <AlertTriangle size={13} style={{ flexShrink: 0, marginTop: 1 }} />
+                        <span style={{ flex: 1 }}>{w.text}</span>
+                        {w.fix && <button type="button" className="btn btn-xs btn-sec" style={{ flexShrink: 0 }} onClick={() => applyOrbis(w.fix)}>{w.fix.label}</button>}
+                      </div>
+                    ))}
+                    {orbis.info.map((t, i) => (
+                      <div key={`i${i}`} style={{ display: "flex", gap: 6, alignItems: "flex-start", color: "var(--text3)", padding: "2px 0" }}>
+                        <Info size={13} style={{ flexShrink: 0, marginTop: 1 }} /><span>{t}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 {hasOneTime && (
                   <div style={{ border: "1px solid var(--border)", borderRadius: 8, padding: "8px 10px", fontSize: 12 }} onChangeCapture={() => setMilestonesTouched(true)} onClickCapture={(e) => { if (e.target.closest("button")) setMilestonesTouched(true); }}>
                     <div style={{ fontWeight: 700, marginBottom: 4 }}>One-time charges: payment milestones</div>

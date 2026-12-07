@@ -5,7 +5,7 @@
 import {
   resolveUnitPrice, computeLine, computeQuote, computeGst,
   evaluateDiscountGuardrail, evaluateMarginGuardrail, lineMargin, validateCcsRule, validateWiseHandlingModules,
-  formatQuoteNumber, fiscalYearSuffix, effectiveListPrice, effectiveBandRate, effectiveEditionRates,
+  formatQuoteNumber, fiscalYearSuffix, effectiveListPrice, effectiveBandRate, effectiveEditionRates, isInternationalQuote,
 } from "../src/lib/quotation/pricingEngine.js";
 import { HANS_CATALOGUE } from "../src/data/quotationMasters.js";
 
@@ -297,12 +297,13 @@ check("Enterprise first year ₹11,67,760", firstYear("OB04", "OB08", 20), 11677
 check("§5 Business 15 users: ₹56,985 / month", perMonth("OB03", 15), 56985);
 check("§5 installation ₹1,20,000", inst("OB07", 15).lineTotal, 120000);
 check("§5 first-year total ₹8,03,820", firstYear("OB03", "OB07", 15), 803820);
-// §1 any price below list needs management approval; add-ons keep company policy
+// §1 any price below list needs management approval, add-ons included (OrbisOne Quote Builder v2, 7 Dec 2026)
 check("1% off an Orbis One plan breaches (cap 0)", evaluateDiscountGuardrail([obLine("OB03", 10, 12, 1)]).breached, true);
 check("…and names the product", evaluateDiscountGuardrail([obLine("OB03", 10, 12, 1)]).reasons[0].startsWith("Orbis One Business"), true);
 check("list price on a plan is fine", evaluateDiscountGuardrail([obLine("OB03", 10, 12, 0)]).breached, false);
 check("overall discount on a quote with a plan breaches", evaluateDiscountGuardrail([obLine("OB03", 10)], { overallDiscountPct: 2 }).breached, true);
-check("5% on an add-on stays within company policy", evaluateDiscountGuardrail([obLine("OB14", 100, 1, 5)]).breached, false);
+check("any discount on an add-on needs approval", evaluateDiscountGuardrail([obLine("OB14", 100, 1, 5)]).breached, true);
+check("an add-on at list is fine", evaluateDiscountGuardrail([obLine("OB14", 100, 1, 0)]).breached, false);
 check("other products keep the 10% policy (5% ok)", evaluateDiscountGuardrail([{ discountPct: 5 }]).breached, false);
 checkJ("other products: wording unchanged", evaluateDiscountGuardrail([{ discountPct: 15 }]).reasons, ["Line discount 15% exceeds policy 10%"]);
 // §7 pay-per-use rates
@@ -325,9 +326,34 @@ check("EDI Essential first year: 12 × 12,495 + 35,000", firstYear("OE01", "OE05
 check("SEZ add-on is recurring per user / month (5 users × 12 months)", computeLine(obLine("OE10", 5, 12)).lineTotal, 30000);
 check("SEZ add-on is not one-time", computeLine(obLine("OE10", 5, 12)).isOneTime, false);
 checkJ("pay-per-use rates", ["OE11", "OE12", "OE13", "OE14", "OE15", "OE16", "OE17"].map((c) => ob(c).listPrice), [10, 500, 4, 85, 80, 35, 800]);
-check("EDI guide sets no below-list approval rule: 5% stays within policy", evaluateDiscountGuardrail([obLine("OE01", 5, 12, 5)]).breached, false);
-check("…but the company 10% policy still applies", evaluateDiscountGuardrail([obLine("OE01", 5, 12, 15)]).breached, true);
+check("any price below list on an EDI plan needs approval", evaluateDiscountGuardrail([obLine("OE01", 5, 12, 5)]).breached, true);
+check("…and on EDI installation", evaluateDiscountGuardrail([obLine("OE05", 5, 1, 1)]).breached, true);
+check("EDI plan at list is fine", evaluateDiscountGuardrail([obLine("OE01", 5, 12, 0)]).breached, false);
 check("every Orbis EDI row belongs to product OrbisEDI", HANS_CATALOGUE.filter((p) => p.code.startsWith("OE")).every((p) => p.productId === "OrbisEDI"), true);
+
+// ── OrbisOne Quote Builder v2 (7 Dec 2026): other charges, wording, international ──
+console.log("\nOrbisOne Quote Builder v2: other charges and international pricing");
+checkJ("customisation ₹16,000 per man-day", ["OB20", "OE20"].map((c) => ob(c).listPrice), [16000, 16000]);
+checkJ("server setup ₹50,000 and DSC setup ₹2,00,000 (self-hosted)", ["OB21", "OB22", "OE21", "OE22"].map((c) => ob(c).listPrice), [50000, 200000, 50000, 200000]);
+check("server setup is a one-time charge", computeLine(obLine("OB21", 1, 12)).isOneTime, true);
+check("no Orbis row says OCR, IDP or DataMorph", HANS_CATALOGUE.filter((p) => /^O[BE]\d/.test(p.code)).some((p) => /\b(OCR|IDP|DataMorph)\b/i.test(p.name + " " + p.description)), false);
+check("document reading is named Reader Saathi", ob("OB11").name.includes("Reader Saathi") && ob("OE11").name.includes("Reader Saathi"), true);
+const usd = (code, qty = 1) => resolveUnitPrice(ob(code), { qty, currency: "USD", fx: 84 }).unitPrice;
+check("Business outside India: (3,799 + 50%) / 84 = $68 per user", usd("OB03"), 68);
+check("Enterprise outside India: (4,199 + 50%) / 84 = $75 per user", usd("OB04"), 75);
+check("installation outside India: no uplift, 8,000 / 84 = $95", usd("OB07"), 95);
+check("add-on outside India: two decimals, 85 / 84 = $1.01", usd("OB14"), 1.01);
+check("customisation outside India: 16,000 / 84 = $190", usd("OB20"), 190);
+check("server setup outside India: 50,000 / 84 = $595", usd("OB21"), 595);
+check("India quote: no uplift", resolveUnitPrice(ob("OB03"), { qty: 10, currency: "INR", fx: 1 }).unitPrice, 3799);
+check("a row without the rule converts as before", resolveUnitPrice({ rateSource: "Flat", listPrice: 8350 }, { currency: "USD", fx: 83.5 }).unitPrice, 100);
+check("an explicit USD price still wins", resolveUnitPrice({ ...ob("OB03"), currencyPrices: { USD: 70 } }, { currency: "USD", fx: 84 }).unitPrice, 70);
+check("USD quote is international", isInternationalQuote({ currency: "USD", country: "" }), true);
+check("billing country outside India is international", isInternationalQuote({ currency: "INR", country: "UAE" }), true);
+check("India in rupees is not", isInternationalQuote({ currency: "INR", country: "India" }), false);
+check("no country, rupees: not international", isInternationalQuote({ currency: "INR" }), false);
+check("international quote: no GST", computeQuote([obLine("OB03", 10, 12)], { customerState: "", international: true }).gstTotal, 0);
+check("India quote: GST as before", computeQuote([obLine("OB03", 10, 1)], { customerState: "Delhi" }).gstTotal, 37990 * 0.18);
 
 console.log(`\n${fail === 0 ? "✅ ALL PASS" : "❌ FAILURES"} — ${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);
