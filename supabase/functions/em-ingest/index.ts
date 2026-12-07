@@ -47,8 +47,8 @@
 //                           record's owner, due this many hours later
 //                           (default 24; "0" turns reminders off). Any
 //                           later email from Hans to that record closes it.
-//   EM_REPLY_ESCALATE_HOURS still open this long after the customer's email
-//                           (default 48) → an escalation task for
+//   EM_REPLY_ESCALATE_HOURS reply task still open this long after it was
+//                           created (default 48) → an escalation task for
 //   EM_REPLY_ESCALATE_TO    this CRM user's email address (no address = no
 //                           escalation). Checked on every mode:"poll" run.
 //
@@ -110,6 +110,9 @@ type Env = {
   };
 };
 
+// LIKE pattern for an id prefix; "_" escaped so it is not a wildcard.
+const likePrefix = (prefix: string) => `${prefix.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+
 // ── Reply reminders (logic.mjs replyReminderSettings) ─────────────────
 // Runs only for a processed email with a clean match. open: a customer
 // wrote in → one open "reply" task per record for its owner (a second
@@ -127,20 +130,27 @@ async function applyReplyReminder(
   if (action === "none" || !col) return null;
 
   if (action === "close") {
+    // The reply may match a different record than the customer's email
+    // did (the lead by address vs. the opp by an OPP-/quote number), so
+    // close on every record the reply's activity is linked to.
+    const links = (["lead_id", "opp_id", "account_id", "contact_id"] as const)
+      .filter((c) => p.act[c]).map((c) => [c, p.act[c]] as const);
     let done = 0;
-    for (const prefix of [REPLY_TASK_PREFIX, ESCALATION_TASK_PREFIX]) {
-      const { data } = await admin.from("activities")
-        .update({ status: "Completed", outcome: "Replied", updated_at: new Date().toISOString() })
-        .like("id", `${prefix}%`).eq("status", "Planned").eq(col, p.match.id)
-        .select("id");
-      done += (data || []).length;
+    for (const [c, v] of links) {
+      for (const prefix of [REPLY_TASK_PREFIX, ESCALATION_TASK_PREFIX]) {
+        const { data } = await admin.from("activities")
+          .update({ status: "Completed", outcome: "Replied", updated_at: new Date().toISOString() })
+          .like("id", likePrefix(prefix)).eq("status", "Planned").eq(c, v)
+          .select("id");
+        done += (data || []).length;
+      }
     }
     return done ? { closed: done } : null;
   }
 
   if (!p.actorId) return null; // no owner to remind
   const { data: open } = await admin.from("activities")
-    .select("id").like("id", `${REPLY_TASK_PREFIX}%`).eq("status", "Planned")
+    .select("id").like("id", likePrefix(REPLY_TASK_PREFIX)).eq("status", "Planned")
     .eq(col, p.match.id).eq("is_deleted", false).limit(1);
   if (open && open.length) return { alreadyOpen: true };
 
@@ -168,8 +178,10 @@ async function applyReplyReminder(
 }
 
 // Sweep (poll mode): reply tasks still open escalateHours after they were
-// created get one escalation task for EM_REPLY_ESCALATE_TO. Deterministic
-// ids make re-runs no-ops.
+// created get one escalation task for EM_REPLY_ESCALATE_TO. The clock is
+// the task's created_at — normally minutes after the customer's email;
+// later only if the poller had a backlog. Deterministic ids make re-runs
+// no-ops.
 async function escalateOverdueReplies(admin: any, env: Env) {
   if (!env.REPLY.escalationEnabled) return { skipped: "reply escalation off (EM_REPLY_ESCALATE_TO not set)" };
   const { data: boss } = await admin.from("users")
@@ -179,7 +191,7 @@ async function escalateOverdueReplies(admin: any, env: Env) {
   const cutoff = new Date(Date.now() - env.REPLY.escalateHours * 3600e3).toISOString();
   const { data: overdue, error } = await admin.from("activities")
     .select("id, owner, account_id, opp_id, contact_id, lead_id, created_at")
-    .like("id", `${REPLY_TASK_PREFIX}%`).eq("status", "Planned").eq("is_deleted", false)
+    .like("id", likePrefix(REPLY_TASK_PREFIX)).eq("status", "Planned").eq("is_deleted", false)
     .lte("created_at", cutoff).order("created_at", { ascending: true }).limit(50);
   if (error) return { error: error.message.slice(0, 200) };
 
