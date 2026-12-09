@@ -59,6 +59,19 @@ export const WISECCS_TC = [
   "Validity. This quotation is valid until {{validUntil}}. Disputes are settled by arbitration seated in New Delhi, as set out in the WiseCCS® MSA & EULA.",
 ].join("\n");
 
+/** WiseHandling terms, in line with the WiseHandling® MSA & EULA (9 Dec 2026). Billing,
+ *  AMC and per-flight terms print in the price table and payment terms, so they are not repeated here. */
+export const WISEHANDLING_TC = [
+  "Intellectual property. {{product}}, including any customisation, remains the property of {{company}} A subscription gives you a non-exclusive, non-transferable right to use it for its term; a perpetual licence, once paid, lets you use it for your own operations, with support and updates while AMC is paid.",
+  "Operations and safety. WiseHandling® is an aid to running your operations: you keep operational control and remain responsible for safety, regulatory compliance and your contracts with airlines and airports.",
+  "Staff data. You decide what staff data you record (attendance, training, breath-analyser tests, location on duty), give your staff the notices and obtain the consents the law requires; we process it for you as your processor.",
+  "Confidentiality. The contents of this quotation are confidential and may not be shared with third parties without written consent. A separate NDA will be signed.",
+  "Your data. Your data stays yours. For the hosted service, please export it before the contract ends: it is kept for 90 days after the end, and then deleted securely.",
+  "Continuity. If fees remain unpaid after reasonable notice and time to pay, the service may be suspended. Hans Infomatic is not liable for business loss arising from the suspension.",
+  "Assumptions. You provide devices and connectivity for your staff and GSE, your masters and access to the systems to be connected, and own any third-party integration not quoted here.",
+  "Validity. This quotation is valid until {{validUntil}}. Disputes are settled by arbitration seated in New Delhi, as set out in the WiseHandling® MSA & EULA.",
+].join("\n");
+
 /** Terms for the AMS filing services, in line with the AMS® MSA & EULA (9 Dec 2026). */
 export const AMS_TC = [
   "Billing. Usage charges are invoiced by the 5th day of each month, on the number of jobs created in the previous month, whether or not submitted at ICEGATE.",
@@ -119,6 +132,13 @@ export const BUILTIN_TERM_SETS = [
     eulaTitle: "WiseCCS® Master Services Agreement & EULA", eulaMode: "link", eulaUrl: `${SMART_CRM_SITE}/legal/msa-eula-wiseccs.html`, eulaBody: "",
     governing: "Use of {{product}} is governed by the Hans Infomatic WiseCCS® Master Services Agreement and End-User Licence Agreement (MSA & EULA). The accepted quotation serves as the Order Form under it.",
     tc: WISECCS_TC,
+  },
+  {
+    // WiseHandling® MSA & EULA (9 Dec 2026): ground handling, SaaS per flight or a perpetual licence with AMC.
+    id: "wisehandling", name: "WiseHandling", productIds: ["WiseHandling"], isDefault: false,
+    eulaTitle: "WiseHandling® Master Services Agreement & EULA", eulaMode: "link", eulaUrl: `${SMART_CRM_SITE}/legal/msa-eula-wisehandling.html`, eulaBody: "",
+    governing: "Use of {{product}} is governed by the Hans Infomatic WiseHandling® Master Services Agreement and End-User Licence Agreement (MSA & EULA). The accepted quotation serves as the Order Form under it.",
+    tc: WISEHANDLING_TC,
   },
   {
     id: "hans", name: "Hans products (iCAFFE and others)", productIds: ["iCAFFE"], isDefault: true,

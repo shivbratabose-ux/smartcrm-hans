@@ -71,5 +71,17 @@ check("no names of individuals in the WiseCCS page", /\bM[rs]s?\. /.test(ccsPage
 check("no names of individuals",/\bM[rs]s?\. /.test(wcPage), false);
 check("the quote terms match the page: arbitration, 90-day export, suspension after notice", [/courts of Delhi/.test(wc.tc), /90 days/.test(wc.tc), /after reasonable notice/.test(wc.tc), /500 rupees/.test(wc.tc)], [false, true, true, false]);
 
+console.log("\nWiseHandling MSA & EULA");
+const WH_MSA = "https://smartcrm-hans.vercel.app/legal/msa-eula-wisehandling.html";
+const wh = termSetFor("WiseHandling", resolveTermSets(null));
+check("WiseHandling quotes link to the WiseHandling MSA & EULA", [wh.id, eulaLinkOf(wh), eulaLinkOf(wh, undefined, "licence"), wh.eulaTitle], ["wisehandling", WH_MSA, WH_MSA, "WiseHandling® Master Services Agreement & EULA"]);
+const whPage = readFileSync(new URL("../public/legal/msa-eula-wisehandling.html", import.meta.url), "utf8");
+const whHeads = [...whPage.matchAll(/<h2>(\d+)\./g)].map((x) => Number(x[1]));
+check("the page: version, clauses 1 to 20 in order, no other product's wording", [whPage.includes("Version WH 09-12-2026"), whHeads.join(","), /iCAFFE|WiseCargo|WiseCCS/.test(whPage)], [true, Array.from({ length: 20 }, (_, k) => k + 1).join(","), false]);
+check("a perpetual licence survives anything but breach, and is never told to stop otherwise", [/A Perpetual Licence ends only if Hans terminates it for the Customer’s breach/.test(whPage), /a Perpetual Licence continues, with or without AMC, unless it ends under Clause 9\.4, in which case the Customer shall stop using the Software/.test(whPage)], [true, true]);
+check("warranty period, AMC lapse, lock-in only for subscriptions, safety carve-out, staff data", [/7\.2 <b>Warranty period/.test(whPage), /If AMC is not renewed, the Perpetual Licence continues/.test(whPage), /neither Party may end a Subscription for convenience during its first twelve/.test(whPage), /do not replace the Customer’s safety management system/.test(whPage), /11\.2 <b>Workforce data/.test(whPage)], [true, true, true, true, true]);
+check("WiseHandling quote terms match the page: arbitration, 90-day export, suspension after notice, no ₹500 per GB", [/arbitration seated in New Delhi/.test(wh.tc), /90 days/.test(wh.tc), /after reasonable notice/.test(wh.tc), /500 rupees|courts of Delhi|customs codes/.test(wh.tc)], [true, true, true, false]);
+check("no names of individuals or customers in the WiseHandling page", [/\bM[rs]s?\. /.test(whPage), /\b\d+ stations\b/i.test(whPage)], [false, false]);
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
