@@ -46,6 +46,19 @@ export const WISECARGO_TC = [
   "Validity. This quotation is valid until {{validUntil}}. Disputes are settled by arbitration seated in New Delhi, as set out in the WiseCargo® MSA & EULA.",
 ].join("\n");
 
+/** WiseCCS terms, in line with the WiseCCS® MSA & EULA (9 Dec 2026). The revenue
+ *  share, statement and hybrid rule print under the price table, so they are not repeated here. */
+export const WISECCS_TC = [
+  "Intellectual property. {{product}}, including any customisation, remains the property of {{company}} You receive a non-exclusive, non-transferable right to use it at the terminal and for the term in this quotation.",
+  "Community data. Each stakeholder's data stays its own: every community user sees only its own data and what others share with it, and you see what you need to run the terminal, with community-wide reports that do not disclose any user's commercial data.",
+  "Cargo and customs decisions. Acceptance, clearance, release and delivery of cargo, and the data each stakeholder submits, remain that stakeholder's responsibility.",
+  "Confidentiality. The contents of this quotation are confidential and may not be shared with third parties without written consent. A separate NDA will be signed.",
+  "Your data. Your data stays yours. For the hosted service, please export it before the contract ends: it is kept for 90 days after the end, and then deleted securely.",
+  "Continuity. If fees remain unpaid after reasonable notice and time to pay, the service may be suspended. Hans Infomatic is not liable for business loss arising from the suspension.",
+  "Assumptions. You provide connectivity and devices for your own users, help us onboard the stakeholders at the terminal, give access to your terminal systems for the interfaces quoted, and own any third-party integration not quoted here.",
+  "Validity. This quotation is valid until {{validUntil}}. Disputes are settled by arbitration seated in New Delhi, as set out in the WiseCCS® MSA & EULA.",
+].join("\n");
+
 /** Terms for the AMS filing services, in line with the AMS® MSA & EULA (9 Dec 2026). */
 export const AMS_TC = [
   "Billing. Usage charges are invoiced by the 5th day of each month, on the number of jobs created in the previous month, whether or not submitted at ICEGATE.",
@@ -99,6 +112,13 @@ export const BUILTIN_TERM_SETS = [
     eulaTitle: "WiseCargo® Master Services Agreement & EULA", eulaMode: "link", eulaUrl: `${SMART_CRM_SITE}/legal/msa-eula-wisecargo.html`, eulaBody: "",
     governing: "Use of {{product}} is governed by the Hans Infomatic WiseCargo® Master Services Agreement and End-User Licence Agreement (MSA & EULA). The accepted quotation serves as the Order Form under it.",
     tc: WISECARGO_TC,
+  },
+  {
+    // WiseCCS® MSA & EULA (9 Dec 2026): the cargo community system, with its three models (TRS, hybrid, SaaS without infrastructure).
+    id: "wiseccs", name: "WiseCCS", productIds: ["WiseCCS"], isDefault: false,
+    eulaTitle: "WiseCCS® Master Services Agreement & EULA", eulaMode: "link", eulaUrl: `${SMART_CRM_SITE}/legal/msa-eula-wiseccs.html`, eulaBody: "",
+    governing: "Use of {{product}} is governed by the Hans Infomatic WiseCCS® Master Services Agreement and End-User Licence Agreement (MSA & EULA). The accepted quotation serves as the Order Form under it.",
+    tc: WISECCS_TC,
   },
   {
     id: "hans", name: "Hans products (iCAFFE and others)", productIds: ["iCAFFE"], isDefault: true,
