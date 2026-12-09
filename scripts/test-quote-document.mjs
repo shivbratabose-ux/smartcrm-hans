@@ -83,11 +83,11 @@ const masters = { quotation: { termSets: [
   { id: "t_ic", name: "iCAFFE only", productIds: ["iCAFFE"], eulaTitle: "iCAFFE EULA", eulaMode: "text", eulaBody: "1. Definitions\n\nText.", tc: "Only iCAFFE term for {{customer}}.", governing: "" },
 ] } };
 const sets = resolveTermSets(masters);
-check("built-ins first, then custom", sets.map((s) => s.id), ["orbis", "ams", "eannex", "hans", "t_ic"]);
-check("a product belongs to one set (first wins)", [sets[3].productIds.includes("iCAFFE"), sets[4].productIds.includes("iCAFFE")], [true, false]);
+check("built-ins first, then custom", sets.map((s) => s.id), ["orbis", "ams", "eannex", "wisecargo", "hans", "t_ic"]);
+check("a product belongs to one set (first wins)", [sets[4].productIds.includes("iCAFFE"), sets[5].productIds.includes("iCAFFE")], [true, false]);
 const sets2 = resolveTermSets({ quotation: { termSets: [{ id: "hans", productIds: [] }, { id: "t_ic", productIds: ["iCAFFE"], eulaMode: "text", eulaBody: "1. Definitions\n\nText.", tc: "Only iCAFFE term for {{customer}}." }] } });
 check("product moved to a custom set", termSetFor("iCAFFE", sets2).id, "t_ic");
-check("unlisted product → default set", termSetFor("WiseCargo", sets2).id, "hans");
+check("unlisted product → default set", termSetFor("WiseHandling", sets2).id, "hans");
 check("Orbis product → orbis set", termSetFor("OrbisEDI", sets2).id, "orbis");
 check("text mode → CRM public link", eulaLinkOf(termSetFor("iCAFFE", sets2)), "https://smartcrm-hans.vercel.app/#/terms/t_ic");
 check("text mode without text → keeps the saved link", [eulaLinkOf({ id: "x", eulaMode: "text", eulaBody: " ", eulaUrl: "https://a" }), eulaLinkOf({ id: "x", eulaMode: "text", eulaBody: "", eulaUrl: "" })], ["https://a", ""]);

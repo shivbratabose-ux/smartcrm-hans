@@ -24,7 +24,7 @@ check("product card lists the 7 prices", INIT_PRODUCT_CATALOG.find((p) => p.id =
 console.log("\nTerms set");
 const sets = resolveTermSets(null);
 check("AMS products use the AMS filing services set", ["AMSOcean", "AMSAir", "AMSIGM"].map((id) => termSetFor(id, sets).id), ["ams", "ams", "ams"]);
-check("other products unchanged", [termSetFor("iCAFFE", sets).id, termSetFor("OrbisEDI", sets).id, termSetFor("WiseCargo", sets).id], ["hans", "orbis", "hans"]);
+check("other products unchanged", [termSetFor("iCAFFE", sets).id, termSetFor("OrbisEDI", sets).id, termSetFor("WiseHandling", sets).id, termSetFor("WiseCargo", sets).id], ["hans", "orbis", "hans", "wisecargo"]);
 
 console.log("\nQuotation");
 const catalog = INIT_PRODUCT_CATALOG;

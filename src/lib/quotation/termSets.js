@@ -34,6 +34,18 @@ export const ORBIS_TC = DEFAULT_TC
   .replace("in database and PDF format, and then", "in database and PDF format, including ICEGATE files for shipping bills and bills of entry, and then")
   .replace("Continuity. If fees remain unpaid", "Continuity. If subscription fees remain unpaid");
 
+/** WiseCargo terms, in line with the WiseCargo® MSA & EULA (9 Dec 2026). */
+export const WISECARGO_TC = [
+  "Intellectual property. {{product}}, including any customisation, remains the property of {{company}} You receive a non-exclusive, non-transferable right to use it at the sites and for the modules in this quotation.",
+  "Cargo operations. Acceptance, screening, handling, release and delivery of cargo, dangerous goods acceptance and the NOTOC remain the decisions of your own trained staff. Please check every filing, manifest and message before relying on it.",
+  "Tariffs and master data. Rates, tariffs, airline, airport, commodity and customs data are maintained with care, but please check them against official and contractual sources. You approve the tariffs loaded for your billing.",
+  "Confidentiality. The contents of this quotation are confidential and may not be shared with third parties without written consent. A separate NDA will be signed.",
+  "Your data. Your data stays yours. For the hosted service, please export it before the contract ends: it is kept for 90 days after the end, and then deleted securely.",
+  "Continuity. If fees remain unpaid after reasonable notice and time to pay, the service may be suspended. Hans Infomatic is not liable for business loss arising from the suspension.",
+  "Assumptions. You provide a stable internet connection, compatible devices, handheld devices and printers, and any licensed software needed, give access to master data and tariffs for migration, and own any third-party integration not quoted here. On-site training is confirmed at least four weeks in advance.",
+  "Validity. This quotation is valid until {{validUntil}}. Disputes are settled by arbitration seated in New Delhi, as set out in the WiseCargo® MSA & EULA.",
+].join("\n");
+
 /** Terms for the AMS filing services, in line with the AMS® MSA & EULA (9 Dec 2026). */
 export const AMS_TC = [
   "Billing. Usage charges are invoiced by the 5th day of each month, on the number of jobs created in the previous month, whether or not submitted at ICEGATE.",
@@ -80,6 +92,13 @@ export const BUILTIN_TERM_SETS = [
     eulaTitle: "Hans Infomatic Master Services Agreement & EULA", eulaMode: "link", eulaUrl: `${SMART_CRM_SITE}/legal/msa-eula-icaffe.html`, eulaBody: "",
     governing: "Use of {{product}} is governed by the Hans Infomatic Master Services Agreement and End-User Licence Agreement (MSA & EULA). The accepted quotation serves as the Order Form under it.",
     tc: EANNEX_TC,
+  },
+  {
+    // WiseCargo® MSA & EULA (9 Dec 2026): Hans's MSA, written for an air cargo system, hosted or self-hosted.
+    id: "wisecargo", name: "WiseCargo", productIds: ["WiseCargo"], isDefault: false,
+    eulaTitle: "WiseCargo® Master Services Agreement & EULA", eulaMode: "link", eulaUrl: `${SMART_CRM_SITE}/legal/msa-eula-wisecargo.html`, eulaBody: "",
+    governing: "Use of {{product}} is governed by the Hans Infomatic WiseCargo® Master Services Agreement and End-User Licence Agreement (MSA & EULA). The accepted quotation serves as the Order Form under it.",
+    tc: WISECARGO_TC,
   },
   {
     id: "hans", name: "Hans products (iCAFFE and others)", productIds: ["iCAFFE"], isDefault: true,
