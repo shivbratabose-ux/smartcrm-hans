@@ -239,5 +239,17 @@ const entIntl = quoteDocModel({ ...intl, items: [obItem("OB04", 20, 75)] }, bizO
 check("Enterprise outside India: its own positioning and Saathi", [entIntl.plan.find((r) => r[0] === "What it is for")[1], entIntl.plan.find((r) => r[0] === "Saathi included")[1]], ["A communication panel, the Orbis360 dashboard, warehouse management and everything in Business", "Reader, Watcher, Messenger, Collector and Approval Saathi"]);
 check("an India quote in rupees, billed annually: GST estimate in the first-year block", [bm.international, bm.currency, bt.includes("GST estimate at 18%")], [false, "INR", true]);
 
+// Every quote is signed by the Managing Director (decision 9 Dec 2026).
+const SIG = "https://crm.example/hans-sign.png";
+const signed = quoteDocumentHtml(base, { ...opts, signatureUrl: SIG });
+const signText = text(signed.slice(signed.indexOf('<div class="sign">')));
+check("signed by the MD: signature, name, title, authorised signatory for the company",
+  [signed.includes(`src="${SIG}"`), signText.includes("Mr. Parvinder Singh Managing Director Authorised Signatory For HANS INFOMATIC PVT. LTD.")], [true, true]);
+check("the sales contact stays in the quote details, not under the signature", [signText.includes("A Rep"), text(signed).includes("Prepared by A Rep")], [false, true]);
+const pendSigned = quoteDocumentHtml(pend, { ...opts, signatureUrl: SIG });
+check("a draft awaiting approval carries the MD's name but not the signature", [pendSigned.includes(`src="${SIG}"`), text(pendSigned).includes("Mr. Parvinder Singh Managing Director")], [false, true]);
+check("no signature image when none is given", quoteDocumentHtml(base, opts).includes('class="sig"'), false);
+check("a signatory set in Masters replaces the default", text(quoteDocumentHtml(base, { ...opts, signatureUrl: SIG, config: { company: { signatoryName: "A Director", signatoryTitle: "Director" } } })).includes("A Director Director Authorised Signatory"), true);
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

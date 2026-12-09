@@ -12,8 +12,8 @@ export const COMPANY_DEFAULTS = {
   email: "hansinfo@hansinfomatic.com",
   website: "www.hansinfomatic.com",
   certifications: "A CMMI Level-3 & ISO 9001:2015, 27001:2013 Company",
-  signatoryName: "Parvinder Singh",
-  signatoryTitle: "",
+  signatoryName: "Mr. Parvinder Singh",
+  signatoryTitle: "Managing Director",
   coverLetter: "We thank you for providing us the opportunity to display and explain our software solutions for Freight and Cargo Industry. Subsequent to our discussions, we are pleased to offer you the following rates as annexed to this letter. We hope these rates will match your expectations and you will give us the privilege of serving you.",
   // Entered by an admin (shown only when filled in):
   cin: "", gstin: "", pan: "", msme: "",

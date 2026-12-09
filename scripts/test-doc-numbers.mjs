@@ -87,7 +87,7 @@ check("offline guess: above every office's numbers of the year", (await nextQuot
 check("default stays one series per office", [QUOTE_CONFIG.quoteNumberSeries, (await nextQuoteNo(rec, OFF, [], NOV, { office: "DEL" })).quoteNo, seen[0]], ["office", "DEL/SQ/0006/2627", "quote:DEL:26-27"]);
 
 console.log("\nCompany details on quotes and bills");
-check("defaults from Hans' quotations", [companyOf({}).name, companyOf({}).signatoryName, companyOf({}).sac], ["Hans Infomatic Pvt. Ltd.", "Parvinder Singh", "997331"]);
+check("defaults from Hans' quotations", [companyOf({}).name, companyOf({}).signatoryName, companyOf({}).sac], ["Hans Infomatic Pvt. Ltd.", "Mr. Parvinder Singh", "997331"]);
 check("registration numbers print only once entered", [registrationLine(companyOf({})), registrationLine(companyOf({ company: { cin: "X1", gstin: "G1" } }))], ["", "CIN: X1 · GSTIN: G1"]);
 check("an empty box keeps the standard wording", companyOf({ company: { name: "  ", website: "www.example.com" } }).name, COMPANY_DEFAULTS.name);
 check("no bank details until the account is entered", paymentDetails(companyOf({})), null);

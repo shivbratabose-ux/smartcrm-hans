@@ -2007,7 +2007,7 @@ It is finalised in Billing and posted to Collections, so Billing will not bill i
         <p style="font-size:10pt;font-weight:600;margin:8px 0 0">With warm regards,</p>
         <img src="${window.location.origin}/hans-sign.png" height="40" alt="Signature" style="display:block;margin:8px 0" onerror="this.style.display='none'"/>
         <div class="sig-line">${co.signatoryName||"Authorised Signatory"}${co.signatoryTitle?` · ${co.signatoryTitle}`:""}</div>
-        <div style="font-size:10pt;font-weight:700;margin-top:6px">For ${co.name.toUpperCase()}</div>
+        <div style="font-size:10pt;font-weight:700;margin-top:6px">Authorised Signatory<br/>For ${co.name.toUpperCase()}</div>
       </div>
       <div style="text-align:right">
         ${!isInternal?`<div style="text-align:center;display:inline-block">
