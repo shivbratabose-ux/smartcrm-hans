@@ -11,12 +11,14 @@ import {
 const mono = { fontFamily: "Consolas, 'Courier New', monospace", fontSize: 12, lineHeight: 1.5 };
 const chip = (on) => ({ fontSize: 11.5, padding: "3px 9px", borderRadius: 14, cursor: "pointer", border: `1.5px solid ${on ? "var(--brand)" : "var(--border)"}`, background: on ? "var(--brand)" : "#fff", color: on ? "#fff" : "var(--text2)", fontWeight: on ? 700 : 500 });
 
-/** The current MSA & EULA page → plain text the admin can edit (headings and paragraphs, blank-line separated). */
-async function loadPublishedEula() {
-  const res = await fetch("/legal/msa-eula-icaffe.html", { cache: "no-store" });
+/** The set's published MSA & EULA page (its link, when it is a page of this CRM; else the iCAFFE one) → plain text the admin can edit (headings and paragraphs, blank-line separated). */
+async function loadPublishedEula(set) {
+  const own = String(set?.eulaUrl || "").startsWith(`${SMART_CRM_SITE}/legal/`) ? set.eulaUrl.slice(SMART_CRM_SITE.length) : "";
+  const res = await fetch(own || "/legal/msa-eula-icaffe.html", { cache: "no-store" });
   if (!res.ok) throw new Error("Could not load the current MSA & EULA");
   const doc = new DOMParser().parseFromString(await res.text(), "text/html");
-  return [...doc.querySelectorAll("main h2, main p:not(.sub):not(.ver)")].map((el) => el.textContent.trim()).filter(Boolean).join("\n\n");
+  return [...doc.querySelectorAll("main h2, main h3, main p:not(.sub):not(.ver), main tr")]
+    .map((el) => (el.tagName === "TR" ? [...el.cells].map((c) => c.textContent.trim()).join(" | ") : el.textContent.trim())).filter(Boolean).join("\n\n");
 }
 
 export default function QuoteTermsMaster({ masters, setMasters, catalog = [] }) {
@@ -56,7 +58,7 @@ export default function QuoteTermsMaster({ masters, setMasters, catalog = [] }) 
   const loadEula = async () => {
     if (set.eulaBody.trim() && !window.confirm("Replace the text below with the current published MSA & EULA?")) return;
     setBusy(true);
-    try { write({ eulaMode: "text", eulaBody: await loadPublishedEula(), eulaTitle: set.eulaTitle || "Master Services Agreement & EULA" }); }
+    try { write({ eulaMode: "text", eulaBody: await loadPublishedEula(set), eulaTitle: set.eulaTitle || "Master Services Agreement & EULA" }); }
     catch (e) { window.alert(e.message); }
     setBusy(false);
   };

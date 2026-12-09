@@ -57,8 +57,8 @@ export const BUILTIN_TERM_SETS = [
   },
   {
     id: "ams", name: "AMS filing services", productIds: ["AMSOcean", "AMSAir", "AMSIGM"], isDefault: false,
-    eulaTitle: "Hans Infomatic Master Services Agreement & EULA", eulaMode: "link", eulaUrl: `${SMART_CRM_SITE}/legal/msa-eula-icaffe.html`, eulaBody: "",
-    governing: "The {{product}} services are provided under the Hans Infomatic Master Services Agreement (MSA). The accepted quotation serves as the Order Form under it.",
+    eulaTitle: "AMS® Master Services Agreement & EULA", eulaMode: "link", eulaUrl: `${SMART_CRM_SITE}/legal/msa-eula-ams.html`, eulaBody: "",
+    governing: "The {{product}} services are provided under the Hans Infomatic AMS® Master Services Agreement and EULA (MSA). The accepted quotation serves as the Order Form under it.",
     tc: AMS_TC,
   },
   {
@@ -93,6 +93,21 @@ export function pickBillingStructure(flags = {}) {
   return "";
 }
 
+// Built-in values replaced since: a saved set that still holds the old value
+// takes the new one (the AMS set linked to the iCAFFE MSA until 9 Dec 2026).
+const SUPERSEDED = {
+  ams: {
+    eulaTitle: "Hans Infomatic Master Services Agreement & EULA",
+    eulaUrl: `${SMART_CRM_SITE}/legal/msa-eula-icaffe.html`,
+    governing: "The {{product}} services are provided under the Hans Infomatic Master Services Agreement (MSA). The accepted quotation serves as the Order Form under it.",
+  },
+};
+const withoutSuperseded = (id, saved) => {
+  const old = SUPERSEDED[id];
+  if (!old || !saved) return saved || {};
+  return Object.fromEntries(Object.entries(saved).filter(([k, v]) => !(k in old) || v !== old[k]));
+};
+
 const str = (v) => String(v == null ? "" : v);
 const norm = (s) => ({
   ...s,
@@ -110,7 +125,7 @@ export function resolveTermSets(masters) {
   const saved = Array.isArray(masters?.quotation?.termSets) ? masters.quotation.termSets.filter((s) => s && s.id) : [];
   const byId = new Map(saved.map((s) => [s.id, s]));
   const sets = [
-    ...BUILTIN_TERM_SETS.map((b) => norm({ ...b, ...(byId.get(b.id) || {}) })),
+    ...BUILTIN_TERM_SETS.map((b) => norm({ ...b, ...withoutSuperseded(b.id, byId.get(b.id)) })),
     ...saved.filter((s) => !isBuiltinSet(s.id)).map(norm),
   ];
   // A product belongs to one set only: the first set that lists it keeps it.
