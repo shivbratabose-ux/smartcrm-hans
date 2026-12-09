@@ -9,6 +9,10 @@ import { ORBIS_TERMS } from "./orbisQuote.js";
 /** "Quarterly" → "quarterly", "Annual" → "annually": how a billing frequency reads after "billed". */
 export const billedAdverb = (frequency) => ({ monthly: "monthly", quarterly: "quarterly", "half-yearly": "half-yearly", annual: "annually", annually: "annually" }[String(frequency || "Quarterly").trim().toLowerCase()] || String(frequency).trim().toLowerCase());
 const daysOr = (v, fallback) => (Number(v) > 0 ? Math.round(Number(v)) : fallback);
+/** How to pay: wire transfer for a customer outside India, else cheque / RTGS / NEFT at New Delhi. */
+export const howToPay = (p = {}) => (p.international
+  ? `International wire transfer (SWIFT) in ${p.currencyWord || "US dollars"} to the ${p.company} bank account shown on the invoice. All bank and transfer charges are borne by the customer. Fees once received are not refundable.`
+  : `Account-payee cheque, RTGS or NEFT in favour of ${p.company}, payable at New Delhi. Fees once received are not refundable.`);
 
 // About OrbisOne. `p` = { international, hosted }: outside India the customs wording is left out.
 const orbisAbout = (edi) => (p = {}) => [
@@ -80,6 +84,30 @@ const EANNEX_SECTIONS = {
 };
 PRODUCT_CONTENT.EANNEX = { brand: "E-Annex Ultra", about: EANNEX_ABOUT, sections: EANNEX_SECTIONS };
 
+// WiseCargo®: air cargo management and revenue accounting for airlines, cargo
+// terminal operators and freight stations, hosted by Hans or on the customer's
+// servers. Wording from the WiseCargo quote template (quoteTemplates.js) and
+// the WiseCargo® MSA & EULA (9 Dec 2026).
+const WISECARGO_ABOUT = (p = {}) => [
+  "WiseCargo® is Hans Infomatic's web-based air cargo management and revenue accounting system for airlines, cargo terminal operators and freight stations. It covers cargo booking, acceptance, warehouse and terminal operations through to delivery, with revenue accounting and IATA-standard messaging on the same records.",
+  p.hosted === false
+    ? "This quotation is for deployment on your own servers. WiseCargo® is built on Microsoft .NET and SQL Server, and your users work from a modern browser."
+    : "WiseCargo® is delivered as a web-based service hosted by Hans Infomatic: there is no server to buy, and your users work from a modern browser.",
+];
+const WISECARGO_SECTIONS = {
+  implementation: (p) => [
+    ["Installation and go-live", `Within ${daysOr(p.goLiveDays, 20)} working days: ${p.hosted === false ? "installation on your servers, " : "set-up, "}configuration, upload of your airline tariffs and master data, and user acceptance sign-off by our onboarding team.`],
+    ["User training", `${daysOr(p.trainingDays, 10)} days covering acceptance, operations and revenue accounting, at your premises${p.city ? ` in ${p.city}` : ""}, with training material.`],
+    ...STANDARD_SECTIONS.implementation(p).slice(2),
+  ],
+  payment: (p) => STANDARD_SECTIONS.payment(p),
+  requirements: (p) => [
+    STANDARD_SECTIONS.requirements(p)[0],
+    STANDARD_SECTIONS.requirements(p)[1],
+    ["Interfaces", "For the interfaces quoted: your message network addresses (Type-B), your e-AWB and CASS participation, and your customs and other registrations, as listed in Schedule C of the WiseCargo® MSA."],
+  ],
+};
+
 // Keyed by price-row code: { purpose, extra: [[label, value]], features, featureNote }.
 // `features` replaces the list derived from the row's description.
 // OrbisOne and Orbis EDI plans are not listed here: their content comes from
@@ -90,6 +118,24 @@ export const PLAN_CONTENT = {
     purpose: "Preparation and filing of Shipping Bills and Bills of Entry with Indian Customs (ICEGATE).",
     extra: [["Licence", "Per location (branch), for up to 1+4 users"]],
     features: ["Shipping Bills (export)", "Bills of Entry: home consumption, in-bond and ex-bond", "Direct filing with ICEGATE", "Digital signing of job files and PDFs", "Bulk upload from Excel", "MIS reports, customisable", "Automatic backup"],
+  },
+  // WiseCargo: features from the WiseCargo quote template (quoteTemplates.js).
+  P06: {
+    purpose: "Air cargo acceptance, warehouse and terminal operations, messaging and revenue accounting.",
+    extra: [["Licence", "Per site (airport, terminal or warehouse)"]],
+    features: [
+      "Air waybill lifecycle, from booking and issuance to delivery, with e-AWB",
+      "Dangerous goods acceptance (IATA DGR) and NOTOC",
+      "Warehouse receipt, screening, storage location and delivery",
+      "ULD build-up, loading, offloading and reconciliation",
+      "Flight manifest and load planning",
+      "Import consol and breakdown, with delivery orders",
+      "Type-B message processing",
+      "AWB revenue accounting with airline tariffs (general, specific commodity and class rates)",
+      "Interline prorate, billing and CASS settlement",
+      "GSA and agent commission",
+      "MIS and financial dashboards, exportable to Excel and PDF",
+    ],
   },
 };
 
@@ -107,7 +153,7 @@ export const STANDARD_SECTIONS = {
   payment: (p) => [
     p.hasOneTime !== false && ["One-time charges", p.milestoneText || p.paymentTerms || "50% with the purchase order; set-up starts on receipt. 50% on go-live and user acceptance sign-off."],
     p.hasSubscription && ["Subscription", `Billed ${billedAdverb(p.billing)} in advance, starting from go-live.`],
-    ["How to pay", `Account-payee cheque, RTGS or NEFT in favour of ${p.company}, payable at New Delhi. Fees once received are not refundable.`],
+    ["How to pay", howToPay(p)],
   ].filter(Boolean),
   requirements: (p) => [
     ["Users", "Windows 10 or 11, or a recent macOS; Chrome (recommended), Edge or Firefox; at least 8 GB RAM and an Intel Core i3 or equivalent; screen 1366 x 768 or higher; a stable broadband connection (5 Mbps leased line recommended for offices)."],
@@ -139,9 +185,7 @@ const ORBIS_SECTIONS = {
   payment: (p) => [
     p.hasOneTime !== false && ["One-time charges", p.milestoneText || p.paymentTerms || "100% with the purchase order; set-up starts on receipt."],
     p.hasSubscription && ["Subscription", `Billed ${billedAdverb(p.billing)} in advance, starting from go-live.`],
-    ["How to pay", p.international
-      ? `International wire transfer (SWIFT) in ${p.currencyWord || "US dollars"} to the ${p.company} bank account shown on the invoice. All bank and transfer charges are borne by the customer. Fees once received are not refundable.`
-      : `Account-payee cheque, RTGS or NEFT in favour of ${p.company}, payable at New Delhi. Fees once received are not refundable.`],
+    ["How to pay", howToPay(p)],
   ].filter(Boolean),
   requirements: (p) => [
     STANDARD_SECTIONS.requirements(p)[0],
@@ -151,3 +195,5 @@ const ORBIS_SECTIONS = {
   ],
 };
 for (const id of ["OrbisOne", "OrbisEDI"]) PRODUCT_CONTENT[id].sections = ORBIS_SECTIONS;
+// noDsc: no "DSC server licence: not applicable" row (WiseCargo does not sign ICEGATE filings).
+PRODUCT_CONTENT.WiseCargo = { brand: "WiseCargo®", about: WISECARGO_ABOUT, sections: WISECARGO_SECTIONS, noDsc: true };
