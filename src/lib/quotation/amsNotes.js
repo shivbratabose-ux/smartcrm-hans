@@ -18,12 +18,11 @@ export const isAmsOnly = (productIds = []) => {
  */
 export function amsNotesText({ validDays = 7, hasOneTime = false } = {}) {
   const days = Number(validDays) > 0 ? Math.round(Number(validDays)) : 7;
+  // Payment dates, GST and customs charges are already in the Payment terms and
+  // the Terms and conditions sections, so the notes do not repeat them.
   const notes = [
     `This quotation is valid for ${days} day${days === 1 ? "" : "s"} from its date.`,
     hasOneTime && "The one-time registration charge is payable with the order.",
-    "Usage charges are invoiced by the 5th day of each month on the jobs created in the previous month, and are payable in full by the 15th of the same month.",
-    "GST and other government levies are charged extra. Other than TDS, no deductions are allowed.",
-    "Customs receipted charges, bank challans, penalties and levies are on the customer's account.",
     "The services are provided under the AMS® Master Services Agreement & EULA, which also covers confidentiality and data protection. The accepted quotation is the Order Form under it.",
   ].filter(Boolean);
   return notes.map((t, i) => `${i + 1}. ${t}`).join("\n");

@@ -13,10 +13,11 @@ const check = (name, got, want) => {
 check("AMS only: one or more AMS products and nothing else", [isAmsOnly(["AMSOcean"]), isAmsOnly(["AMSAir", "AMSIGM"]), isAmsOnly(["AMSOcean", "iCAFFE"]), isAmsOnly([]), isAmsOnly([undefined])], [true, true, false, false, false]);
 
 const withReg = amsNotesText({ validDays: 7, hasOneTime: true });
-check("notes are numbered from 1", withReg.split("\n").map((l) => l.match(/^(\d+)\. /)?.[1]), ["1", "2", "3", "4", "5", "6"]);
+check("notes are numbered from 1", withReg.split("\n").map((l) => l.match(/^(\d+)\. /)?.[1]), ["1", "2", "3"]);
 check("validity follows the quote's days", [withReg.includes("valid for 7 days"), amsNotesText({ validDays: 1 }).includes("valid for 1 day from"), amsNotesText({ validDays: 0 }).includes("valid for 7 days")], [true, true, true]);
+check("three notes: validity, registration, governing agreement", withReg.split("\n").length, 3);
 check("registration line only when a one-time charge is quoted", [withReg.includes("registration charge is payable with the order"), amsNotesText({}).includes("registration charge")], [true, false]);
-check("billing and payment as per the MSA", [withReg.includes("invoiced by the 5th day of each month"), withReg.includes("payable in full by the 15th")], [true, true]);
+check("no repeat of the payment terms, GST or customs charges (they print in their own sections)", ["invoiced by the 5th", "15th", "GST", "TDS", "receipted charges"].map((w) => withReg.includes(w)), [false, false, false, false, false]);
 check("no software notes (prepayment, AMC, SLAs, billed in advance, 30 days)", ["prepayment", "AMC", "SLA", "in advance", "30 days"].map((w) => withReg.includes(w)), [false, false, false, false, false]);
 check("points to the AMS MSA as the governing agreement", withReg.includes("AMS® Master Services Agreement & EULA"), true);
 
