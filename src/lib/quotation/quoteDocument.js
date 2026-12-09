@@ -265,8 +265,11 @@ export function quoteDocModel(quote, opts = {}) {
   const sum = (arr, k) => arr.reduce((s, l) => s + l[k], 0);
 
   // The line the quotation is "for": a subscription, else a licence, else a
-  // pay-per-use service (e.g. AMS filing), else whatever is there.
-  const main = subs[0] || oneTime.find((l) => /licen/i.test(String((quote.items || []).find((it) => it.productCode === l.code)?.pricingModel || ""))) || usage[0] || trade[0] || oneTime[0] || lines[0] || null;
+  // pay-per-use service (e.g. AMS filing), else whatever is there. A recurring
+  // service charge beside a licence (WiseHandling hosting, map licence) is not the plan.
+  const licenceLine = oneTime.find((l) => /licen/i.test(String((quote.items || []).find((it) => it.productCode === l.code)?.pricingModel || "")));
+  const planSubs = subs.filter((l) => rowOf(l.code)?.itemType !== "Service");
+  const main = planSubs[0] || licenceLine || subs[0] || usage[0] || trade[0] || oneTime[0] || lines[0] || null;
   const mainIsPlan = !!main && (subs.includes(main) || (!usage.includes(main) && /licen/i.test(String((quote.items || []).find((it) => it.productCode === main.code)?.pricingModel || ""))));
   const mainRow = main ? rowOf(main.code) : null;
   const gid = mainRow ? groupOf(mainRow, catalog) : "";
@@ -310,7 +313,7 @@ export function quoteDocModel(quote, opts = {}) {
   const template = product ? getQuoteTemplate(product.id) : null;
   // What the rep set for this quote: go-live and training days, training location.
   const delivery = h.delivery || {};
-  const ctx = { productId: product?.id || "", international, currencyWord: currencyWord(currency), goLiveDays: delivery.goLiveDays, trainingDays: delivery.trainingDays, product: brand, customer, validUntil: longDate(validUntil), hosted, billing: h.billingFrequency, company: company.name, city: delivery.trainingCity || opts.city || "", paymentTerms: quote.paymentTerms || "", hasLicence: (quote.items || []).some((it) => it.pricingModel === "One-time Licence"), hasSubscription: subs.length > 0, hasOneTime: oneTime.length > 0, hasTrade: trade.length > 0, hasHybrid: usage.some((l) => l.fixedFee),
+  const ctx = { productId: product?.id || "", international, currencyWord: currencyWord(currency), goLiveDays: delivery.goLiveDays, trainingDays: delivery.trainingDays, product: brand, customer, validUntil: longDate(validUntil), hosted, billing: h.billingFrequency, company: company.name, city: delivery.trainingCity || opts.city || "", paymentTerms: quote.paymentTerms || "", hasLicence: (quote.items || []).some((it) => it.pricingModel === "One-time Licence"), hasSubscription: subs.length > 0, hasOneTime: oneTime.length > 0, hasTrade: trade.length > 0, hasHybrid: usage.some((l) => l.fixedFee), hasUsage: usage.length > 0, hasPerFlight: usage.some((l) => /^flight$/i.test(String(rowOf(l.code)?.unit || ""))),
     // Structured milestones (name + % of the one-time total), with amounts.
     milestoneText: Array.isArray(h.milestones) && h.milestones.length && oneTime.length
       ? h.milestones.map((ms) => `${num(ms.pct)}% (${inr(sum(oneTime, "net") * num(ms.pct) / 100)}) ${String(ms.name || "").replace(/^./, (c) => c.toLowerCase())}`).join("; ") + "."
@@ -363,7 +366,7 @@ export function quoteDocModel(quote, opts = {}) {
     .replace(/\b500 rupees per GB per month/, currency !== "INR" && fx > 0 ? `${plainAmount(retention, currency)} ${currencyWord(currency)} per GB per month` : "500 rupees per GB per month"));
   return {
     currency, international,
-    company, quote, customer, brand, planName, product, transactional, hosted, showDiscount, overallPct, gstPct, mainIsUsage: !!main && usage.includes(main),
+    company, quote, customer, brand, planName, product, transactional, hosted, showDiscount, overallPct, gstPct, mainIsUsage: !!main && usage.includes(main), mainIsSub: !!main && subs.includes(main), demoOn: pContent.demoOn || "your own shipments",
     pending: awaitingApproval(quote),
     validUntil,
     to: { contact: h.billing?.billingContactName || quote.billingContactName || "", company: customer, address: String(h.party?.address || quote.billingAddressSnapshot || "").split(/\n|,\s*/).map((s) => s.trim()).filter(Boolean), taxId: taxId ? `${international ? "Tax ID" : "GSTIN"}: ${taxId}` : "" },
@@ -593,7 +596,7 @@ export function quoteDocumentHtml(quote, opts = {}) {
         <tr><td>Quotation no.</td><td>${esc(quote.quoteNo || "")}</td></tr>
         <tr><td>Date</td><td>${esc(fmtDate(quote.createdDate))}</td></tr>
         ${m.validUntil ? `<tr><td>Valid until</td><td>${esc(fmtDate(m.validUntil))}</td></tr>` : ""}
-        <tr><td>Product</td><td>${esc(m.planName)}${!m.transactional && m.subs.length ? (m.hosted ? " (web-based SaaS)" : m.orbis ? "" : " (self-hosted)") : ""}</td></tr>
+        <tr><td>Product</td><td>${esc(m.planName)}${!m.transactional && m.mainIsSub ? (m.hosted ? " (web-based SaaS)" : m.orbis ? "" : " (self-hosted)") : ""}</td></tr>
         ${who.name ? `<tr><td>Prepared by</td><td>${esc(who.name)}</td></tr>` : ""}
         ${contactLine ? `<tr><td>Contact</td><td>${esc(contactLine)}</td></tr>` : ""}
         ${m.pending ? '<tr><td>Status</td><td class="pend">Draft, subject to approval <sup>*</sup></td></tr>' : ""}
@@ -614,7 +617,7 @@ export function quoteDocumentHtml(quote, opts = {}) {
     ${H("Terms and conditions")}<ol class="n">${m.governing.text || m.governing.url ? `<li>Governing terms. ${esc(m.governing.text)}${m.governing.url ? ` Read them at <a href="${esc(m.governing.url)}">${esc(m.governing.url)}</a>.` : ""}</li>` : ""}${m.terms.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>
 
     <div class="sign">
-      <p>We look forward to working with ${esc(m.customer || "you")}${endDot(m.customer)} For any question, or a demonstration on your own shipments, please contact us.</p>
+      <p>We look forward to working with ${esc(m.customer || "you")}${endDot(m.customer)} For any question, or a demonstration on ${esc(m.demoOn)}, please contact us.</p>
       <p>With warm regards,</p>
       <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:16px">
         <div>

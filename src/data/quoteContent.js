@@ -163,6 +163,53 @@ const WISECCS_MODELS = {
   saas: { purpose: WISECCS_PURPOSE, features: WISECCS_FEATURES, extra: [["Model", "Subscription without infrastructure: a fixed monthly fee per terminal"], ["Included", "Software licence, L2/L3 application support and product maintenance; you host and manage the infrastructure"]] },
 };
 
+// WiseHandling® Enterprise: ground handling operations, sold two ways (price rows
+// WH13–WH22): SaaS per flight (WH13), or a perpetual licence (WH14) with AMC from
+// year 2 and hosting, map licence and security audits charged separately (WH20–WH22).
+// Implementation and training are per station (WH15, WH16). `p` adds { hasLicence, hasUsage, hasPerFlight }.
+const WISEHANDLING_ABOUT = (p = {}) => [
+  "WiseHandling® is Hans Infomatic's ground handling operations system for ground handling agents, airlines and airport operators. It brings flight operations and turnaround tasks, ground support equipment (GSE) and vehicles, manpower planning, and safety and quality into one web-based platform, with a mobile app for ground staff.",
+  p.hasLicence
+    ? `This quotation is for a perpetual enterprise licence of WiseHandling® for your own operations, with annual maintenance (AMC) from year 2. ${p.hosted === false ? "It runs on infrastructure that you host and manage." : "Hans Infomatic hosts it on a MeitY-empanelled cloud (DC + DR), charged separately below."}`
+    : "This quotation is for WiseHandling® as a service, charged per flight handled. Hosting on a MeitY-empanelled cloud (DC + DR), support, upgrades, the airside map licence and security audits are included.",
+];
+const WISEHANDLING_SECTIONS = {
+  implementation: (p) => [
+    ["Roll-out", "Phased, station by station: a pilot station first, then the metro stations, then the rest. Deployment, testing and commissioning are quoted per station."],
+    ["Training", "Train-the-trainer at each station quoted, with user manuals, e-learning and change management support."],
+    ["Configuration", "Masters, airside maps and geofences set up as quoted. Further changes after go-live are quoted as change requests."],
+    ["Support", p.hasLicence
+      ? "In year 1 under warranty, and from year 2 under the annual maintenance (AMC), at the support levels set out in the agreement."
+      : "24x7 L1/L2 support, upgrades and statutory changes, included in the per-flight charge."],
+  ],
+  payment: (p) => [
+    p.hasOneTime && ["One-time charges", p.milestoneText || p.paymentTerms || "50% with the purchase order, 50% on go-live."],
+    p.hasPerFlight && ["Per-flight charges", "Invoiced monthly in arrears on the flights handled in the month, payable within 30 days of the invoice."],
+    p.hasUsage && !p.hasPerFlight && ["Variable charges", "Invoiced monthly in arrears on actual use at the rates above, payable within 30 days of the invoice."],
+    p.hasSubscription && ["Recurring charges", `Billed ${billedAdverb(p.billing)} in advance, starting from go-live.`],
+    p.hasLicence && ["Annual maintenance (AMC)", "Billed annually in advance, from year 2."],
+    ["How to pay", howToPay(p)],
+  ].filter(Boolean),
+  requirements: (p) => [
+    STANDARD_SECTIONS.requirements(p)[0],
+    STANDARD_SECTIONS.requirements(p)[1],
+    ["Ground staff", "Smartphones or tablets with mobile data for staff using the mobile app. GSE trackers, SIM plans and their installation are quoted separately."],
+  ],
+};
+const WISEHANDLING_FEATURES = [
+  "Flight schedule, planning and allocation, with operations recorded and closed for each flight",
+  "Turnaround tasks for each flight, monitored as they happen",
+  "GSE and vehicles: inventory, status checklists, maintenance, tracking and allocation",
+  "Manpower planning: employee records, shifts, roster groups, attendance and breath-analyser tests",
+  "Training: courses, allocation, reminders and status for each employee",
+  "Safety and quality",
+  "MIS and real-time operational dashboards",
+  "Alerts",
+  "Audit trail",
+  "Mobile app for ground staff",
+];
+const WISEHANDLING_PURPOSE = "Ground handling operations at all your stations, on one platform.";
+
 // Keyed by price-row code: { purpose, extra: [[label, value]], features, featureNote }.
 // `features` replaces the list derived from the row's description.
 // OrbisOne and Orbis EDI plans are not listed here: their content comes from
@@ -253,5 +300,15 @@ for (const id of ["OrbisOne", "OrbisEDI"]) PRODUCT_CONTENT[id].sections = ORBIS_
 // planName: the quotation's plan is the product, not one terminal's price row.
 PRODUCT_CONTENT.WiseCCS = { brand: "WiseCCS®", planName: "WiseCCS®", about: WISECCS_ABOUT, sections: WISECCS_SECTIONS };
 for (const [code, model] of [["CC05", "trs"], ["CC06", "trs"], ["CC07", "trs"], ["CC08", "hybrid"], ["CC09", "hybrid"], ["CC10", "saas"], ["CC11", "saas"]]) PLAN_CONTENT[code] = WISECCS_MODELS[model];
+PRODUCT_CONTENT.WiseHandling = { brand: "WiseHandling®", planName: "WiseHandling® Enterprise", about: WISEHANDLING_ABOUT, sections: WISEHANDLING_SECTIONS, noDsc: true, demoOn: "your own flights" };
+PLAN_CONTENT.WH13 = { purpose: WISEHANDLING_PURPOSE, features: WISEHANDLING_FEATURES, extra: [
+  ["Model", "Software as a service: a charge per flight handled, billed monthly in arrears"],
+  ["Included", "All modules; unlimited users and stations; hosting on a MeitY-empanelled cloud (DC + DR); 24x7 L1/L2 support; upgrades and statutory changes; the airside map licence and yearly security audits"],
+] };
+PLAN_CONTENT.WH14 = { purpose: WISEHANDLING_PURPOSE, features: WISEHANDLING_FEATURES, extra: [
+  ["Model", "Perpetual enterprise licence, non-exclusive and non-transferable, for your own operations"],
+  ["Included", "All modules; no limit on users, stations or flights; warranty in year 1"],
+  ["Annual maintenance", "From year 2, as shown under the prices"],
+] };
 // noDsc: no "DSC server licence: not applicable" row (WiseCargo does not sign ICEGATE filings).
 PRODUCT_CONTENT.WiseCargo = { brand: "WiseCargo®", about: WISECARGO_ABOUT, sections: WISECARGO_SECTIONS, noDsc: true };
