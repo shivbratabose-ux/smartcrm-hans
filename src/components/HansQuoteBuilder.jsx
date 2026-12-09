@@ -30,6 +30,7 @@ import {
   formatQuoteNumber, cardBandIndex, isInternationalQuote, rowLineRules,
 } from "../lib/quotation/pricingEngine";
 import { orbisChecks, orbisNotesText, applyOrbisFix, isOrbisPlan, ORBIS_INSTALL_CODES } from "../lib/quotation/orbisRules";
+import { amsNotesText, isAmsOnly } from "../lib/quotation/amsNotes";
 import { ORBIS_TERMS } from "../data/orbisQuote";
 import { computeAmc, amcRules, describeEscalation, amcTermText, LICENCE_MODEL } from "../lib/quotation/amc";
 import { saleTerms, frequencyOf, oneTimeAllowed, oneTimeTermsFor, oneTimeUnitPrice } from "../lib/quotation/saleTerms";
@@ -460,6 +461,9 @@ export default function HansQuoteBuilder({
   }, config);
   const hasOneTime = summary.oneTimeSubtotal > 0;
   const picked = pricedLines.filter(l => !l._empty);
+  // AMS filing services only: notes that follow the AMS MSA, not the software ones (prepayment, AMC, SLAs).
+  const amsQuote = !orbisPlanLine && isAmsOnly(picked.map(l => productIdOfRow(catByCode[l.productCode], catalog)));
+  const amsNotes = amsQuote ? amsNotesText({ validDays: validFor || Number(config.quoteValidityDays) || 7, hasOneTime: picked.some(l => l.billingClass === "one_time") }) : "";
   // Hosting is asked only for software the customer could host themselves;
   // consumption services and always-Hans-hosted products (AMS) skip it.
   const hostingNeeded = picked.length === 0 || needsHostingChoice(picked, config);
@@ -485,12 +489,12 @@ export default function HansQuoteBuilder({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasSubscription, picked.length, milestonesTouched, !!orbisPlanLine]);
   // The commercial notes follow the quote until the rep edits them: the
-  // OrbisOne notes for an OrbisOne plan, else the standard terms.
+  // OrbisOne notes for an OrbisOne plan, the AMS notes for AMS services, else the standard terms.
   useEffect(() => {
     if (termsTouched) return;
-    setTermsText(orbisNotes || defaultTermsText);
+    setTermsText(orbisNotes || amsNotes || defaultTermsText);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orbisNotes, termsTouched]);
+  }, [orbisNotes, amsNotes, termsTouched]);
   // OrbisOne is billed quarterly, half-yearly or annually in advance: a new quote never starts monthly.
   useEffect(() => {
     if (editQuote || !orbisPlanLine || ORBIS_TERMS.billingFrequencies.includes(billingFrequency)) return;
@@ -1045,13 +1049,14 @@ export default function HansQuoteBuilder({
 
               {/* Terms & conditions — templates + free text + standard-term chips */}
               <div style={{ marginTop: 12 }} onChangeCapture={() => setTermsTouched(true)} onClickCapture={(e) => { if (e.target.closest("button")) setTermsTouched(true); }}>
-                <div style={{ ...lbl, marginBottom: 6 }}>Terms &amp; conditions{orbisPlanLine && !termsTouched ? <span style={{ fontWeight: 500, textTransform: "none", letterSpacing: 0 }}> · OrbisOne commercial notes, written from this quote</span> : null}</div>
+                <div style={{ ...lbl, marginBottom: 6 }}>Terms &amp; conditions{(orbisPlanLine || amsQuote) && !termsTouched ? <span style={{ fontWeight: 500, textTransform: "none", letterSpacing: 0 }}> · {orbisPlanLine ? "OrbisOne" : "AMS®"} commercial notes, written from this quote</span> : null}</div>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
                   {TC_TEMPLATES.map(t => (
                     <button key={t.id} type="button" className="btn btn-sec btn-xs" onClick={() => setTermsText(t.body)}>{t.name}</button>
                   ))}
                   <button type="button" className="btn btn-sec btn-xs" style={{ color: "#DC2626" }} onClick={() => setTermsText("")}>Clear</button>
                   {orbisPlanLine && termsTouched && <button type="button" className="btn btn-sec btn-xs" title="Replace the text below with the standard OrbisOne commercial notes for this quote" onClick={() => setTermsTouched(false)}>OrbisOne notes</button>}
+                  {amsQuote && termsTouched && <button type="button" className="btn btn-sec btn-xs" title="Replace the text below with the standard AMS® commercial notes for this quote" onClick={() => setTermsTouched(false)}>AMS® notes</button>}
                 </div>
                 <textarea rows={6} value={termsText} onChange={e => setTermsText(e.target.value)} placeholder="Pick a template above or type your own terms…" style={{ ...fieldStyle, resize: "vertical", fontFamily: "monospace", lineHeight: 1.5 }} />
                 <div style={{ ...lbl, margin: "8px 0 4px" }}>Standard terms (click to add)</div>
