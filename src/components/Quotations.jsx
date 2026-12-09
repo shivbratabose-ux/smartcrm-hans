@@ -32,6 +32,8 @@ import { getScopedUserIds } from '../utils/helpers';
 import BillingPanel from './BillingPanel';
 import { isProjectSize, PROJECT_MIN_LAKH } from '../lib/projects';
 import CommercialReports from './CommercialReports';
+import ApprovalsConsole from './ApprovalsConsole';
+import { computeDiscountPct, legacyNeedsApproval, discountBlocker, firstBillBlocker, statusChangeBlocker } from '../lib/quotation/approvalGate';
 import QuoteAssistant from './QuoteAssistant';
 import { isAiFeatureOn } from '../utils/ai';
 import { companyOf, registrationLine } from '../lib/quotation/company';
@@ -238,15 +240,9 @@ const StatusTile = ({label,count,value,color,dot,onClick,active}) => (
 );
 
 /* ── Approval helpers ── */
-const computeDiscountPct = (q) => {
-  const sub = Number(q.subtotal)||0;
-  const disc = Number(q.discount)||0;
-  return sub>0 ? +((disc/sub)*100).toFixed(1) : 0;
-};
-const needsApproval = (q) => {
-  const pct = computeDiscountPct(q);
-  return pct > QUOTE_APPROVAL_THRESHOLDS.discountPct || (Number(q.total)||0) > QUOTE_APPROVAL_THRESHOLDS.totalValue;
-};
+// The older thresholds now live in lib/quotation/approvalGate.js, shared with the
+// Approvals & Pricing console and the account-number and billing gates.
+const needsApproval = (q) => legacyNeedsApproval(q, QUOTE_APPROVAL_THRESHOLDS);
 const approvalReason = (q) => {
   // Pricing-engine quotes record why they need approval (discount, margin, AMC terms).
   if (Array.isArray(q?.hans?.approvalReasons) && q.hans.approvalReasons.length) return q.hans.approvalReasons.join(" + ");
@@ -1247,11 +1243,12 @@ function Quotations({aiConfig=null,quotes,setQuotes,accounts,contacts,opps,leads
     setUpdates&&setUpdates(p=>[...p,buildNotificationUpdate(uidTo,currentUser,title,body)]);
     setActivities&&setActivities(p=>[...p,{id:`act_${uid()}`,type:"Follow-up",status:"Planned",date:today,title,notes:body,accountId:refs.accountId||"",contactId:"",oppId:refs.oppId||"",owner:uidTo,createdBy:currentUser,assignedBy:currentUser,duration:15,files:[],outcome:""}]);
   };
-  const approveQuote=(q)=>{
+  // givenNote: the reason typed in the Approvals & Pricing console (no prompt then).
+  const approveQuote=(q,givenNote)=>{
     if(!canApproveQuote(q)){alert(q?.hans?.approvalLevel?`This quote needs ${q.hans.approvalLevel.label} approval. Only that level (or a higher one) set in Masters → Quotation Rules can approve it.`:"Only the quote approvers set in Masters → Quotation can approve this quote.");return;}
     // An exception is approved with a reason, kept on the quote.
     const why=(q?.hans?.approvalReasons||[]).join("; ");
-    const note=window.prompt(`Approve ${q.quoteNo||q.id}?${why?`
+    const note=typeof givenNote==="string"?givenNote:window.prompt(`Approve ${q.quoteNo||q.id}?${why?`
 
 Exception: ${why}`:""}
 
@@ -1374,6 +1371,9 @@ Reason for approving (kept on the quote):`,"");
     const h=handoverOf(q);
     if(!h.finalAt||h.billId||h.noUpfrontBill) return;
     if(!q.accountId){alert("Link the customer account to this quote first.");return;}
+    // No bill until the discount is approved and Finance has issued the account number.
+    const billBlock=firstBillBlocker(q,(accounts||[]).find(a=>a.id===q.accountId));
+    if(billBlock){alert(`The first bill can't be raised yet: ${billBlock}.`);return;}
     if(!setCollections){alert("Collections is not available here.");return;}
     const priceRows=resolveQuotationMasters(masters,catalog).catalogue;
     const base=q.agreement?q:{...q,agreement:buildAgreement(q,{priceRows,today})};
@@ -1462,6 +1462,9 @@ It is finalised in Billing and posted to Collections, so Billing will not bill i
   const acceptQuote=(q)=>setAcceptModal({quote:q});
   const _doAcceptQuote=async(q,url="")=>{
     setAcceptModal(null);
+    // A quote whose discount is not approved cannot be accepted (e.g. re-edited after it was sent).
+    const acceptBlock=discountBlocker(q);
+    if(acceptBlock){alert(`This quote can't be accepted yet: ${acceptBlock}. Its discount must be approved in Approvals & Pricing first.`);return;}
     const acceptedDate=today;
     // Auto-create a Contract draft linking back to this quote. Random id +
     // number from the shared counter: contracts.length+1 collided with
@@ -1607,6 +1610,10 @@ It is finalised in Billing and posted to Collections, so Billing will not bill i
     }
     const totals=recalc(resolvedForm.items,resolvedForm.taxType,resolvedForm.discount,resolvedForm.placeOfSupply);
     const clean=sanitizeObj({...resolvedForm,...totals});
+    // Sent / Under Review / Accepted by hand only once the discount is cleared.
+    const prevStatus=modal.mode==="edit"?(quotes.find(x=>x.id===clean.id)?.status||""):"";
+    const statusBlock=clean.status!==prevStatus?statusChangeBlocker(clean,clean.status):"";
+    if(statusBlock){setFormErrors({_lock:`This quote can't be marked ${clean.status}: ${statusBlock}. Save it as Draft and send it for approval first.`});return;}
     if(modal.mode==="add"){
       // The quote number customers see comes from the shared DB counter.
       const {quoteNo,provisional}=clean.quoteNo?{quoteNo:clean.quoteNo,provisional:false}:await nextQuoteNo(allocateDocNo,quoteConfig,quotes,new Date(),{office:officeOf((orgUsers||[]).find(u=>u.id===currentUser),quoteConfig)});
@@ -1615,8 +1622,13 @@ It is finalised in Billing and posted to Collections, so Billing will not bill i
     } else {
       setQuotes(p=>p.map(q=>{
         if(q.id!==clean.id) return q;
-        const entries=diffEntries(q,clean);
-        return {...clean,changeLog:[...(q.changeLog||[]),...entries]};
+        // An approval covers the prices that were approved: changing the money on a
+        // quote that needs approval clears it, so it is approved again.
+        const moneyChanged=["subtotal","discount","total"].some(k=>Number(q[k]||0)!==Number(clean[k]||0));
+        const next=moneyChanged&&q.approvalStatus==="Approved"&&needsApproval(clean)
+          ?{...clean,approvalStatus:"",approvedBy:"",approvedAt:"",approvalNotes:""}:clean;
+        const entries=diffEntries(q,next);
+        return {...next,changeLog:[...(q.changeLog||[]),...entries]};
       }));
     }
     setModal(null);setFormErrors({});setDetail(null);
@@ -2183,6 +2195,8 @@ It is finalised in Billing and posted to Collections, so Billing will not bill i
   if(openPanel){
     return (
       <>
+        {openPanel==="approvals" && <ApprovalsConsole quotes={quotes} accounts={accounts} orgUsers={orgUsers||[]} priceRows={resolveQuotationMasters(masters,catalog).catalogue} catalog={catalog||[]} today={today} currentUser={currentUser}
+          canApproveQuote={canApproveQuote} approversFor={approversFor} onApprove={(q,note)=>approveQuote(q,note)} onReject={(q,reason)=>_doRejectQuote(q,reason)} onOpenQuote={(id)=>onPanelOpenQuote&&onPanelOpenQuote(id)}/>}
         {openPanel==="billing" && canBill && <BillingPanel quotes={billingQuotes} setQuotes={setQuotes} accounts={accounts} setCollections={setCollections} config={quoteConfig} currentUser={currentUser} orgUsers={orgUsers||[]} today={today} onClose={onPanelClose} onOpenQuote={onPanelOpenQuote}/>}
         {openPanel==="billing" && !canBill && <div className="empty-state" style={{padding:40,textAlign:"center",color:"var(--text3)"}}>Billing is open to Accounts, Finance and managers.</div>}
         {openPanel==="agreements" && <AgreementsPanel quotes={billingQuotes} originalQuotes={quotes} accounts={accounts} today={today} onClose={onPanelClose} onOpenQuote={(q)=>onPanelOpenQuote&&onPanelOpenQuote(q?.id||q)}

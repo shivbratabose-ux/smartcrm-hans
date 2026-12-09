@@ -1,4 +1,5 @@
 import { useState, useMemo, useCallback } from "react";
+import { accountBlockers } from "../lib/quotation/approvalGate";
 import { Plus, Search, Edit2, Trash2, Check, TrendingUp, Activity, Download, Upload, ArrowUpDown, ArrowUp, ArrowDown, Users, Phone, Mail, FileText, Calendar, AlertTriangle, Shield, Globe, Building2, Target, DollarSign, Package, Clock, Star, BarChart3, Layers, ExternalLink, X, BadgeCheck, Lock } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from "recharts";
 import { PRODUCTS, PROD_MAP, CUST_TYPES, COUNTRIES, TEAM, TEAM_MAP, HIERARCHY_LEVELS, CALL_TYPES, CALL_OBJECTIVES, CALL_OUTCOMES } from '../data/constants';
@@ -21,8 +22,10 @@ const daysSince = (d) => d ? Math.max(0, Math.round((new Date(today) - new Date(
 // account that was created before the approval gate existed ("Active" with a
 // blank number — legacy auto-converted rows). Prospects are excluded: the deal
 // isn't won yet, so no number is due.
-const needsFinanceNo = (a) => !!a && !a.isDeleted && !String(a.accountNo || "").trim()
-  && (a.status === "Pending Approval" || a.status === "Active");
+// Every "Pending Approval" account is in the queue, even one that already
+// carries an automatic ACC- number (added by hand or by bulk upload).
+const needsFinanceNo = (a) => !!a && !a.isDeleted
+  && (a.status === "Pending Approval" || (a.status === "Active" && !String(a.accountNo || "").trim()));
 const infoRow = (label, value) => (
   <div style={{display:"flex",justifyContent:"space-between",padding:"8px 0",borderBottom:"1px solid var(--border)"}}>
     <span style={{fontSize:12,color:"var(--text3)",fontWeight:500}}>{label}</span>
@@ -694,7 +697,7 @@ function AccountsDataGrid({ rows, bulk, toggleSort, sortKey, sortDir, SortIcon, 
   );
 }
 
-function Accounts({accounts, setAccounts, onDeleteAccount, opps, activities, setActivities, notes, files, onAddNote, onAddFile, currentUser, contacts=[], tickets=[], contracts=[], collections=[], leads=[], orgUsers, callReports, setCallReports, masters, catalog, canDelete, commLogs=[], onRequestEditAccess}) {
+function Accounts({quotes=[], accounts, setAccounts, onDeleteAccount, opps, activities, setActivities, notes, files, onAddNote, onAddFile, currentUser, contacts=[], tickets=[], contracts=[], collections=[], leads=[], orgUsers, callReports, setCallReports, masters, catalog, canDelete, commLogs=[], onRequestEditAccess}) {
   const team = orgUsers?.length ? orgUsers.filter(u => u.status !== 'Inactive') : TEAM;
   const teamMap = Object.fromEntries(team.map(u => [u.id, u]));
   const [typeF, setTypeF] = useState("All");
@@ -741,8 +744,13 @@ function Accounts({accounts, setAccounts, onDeleteAccount, opps, activities, set
     if (typeof onRequestEditAccess === "function") onRequestEditAccess("account", a.id, a.name, a.owner);
   };
 
-  const openApprove = (a) => { setApproveAcctNo(a.accountNo || ""); setApproveErr(""); setApproveModal(a); };
+  // The account's accepted quotes whose discount is not approved yet: no account
+  // number until they are (Approvals & Pricing).
+  const quoteBlocks = (a) => accountBlockers(a, quotes, opps);
+  const openApprove = (a) => { setApproveAcctNo(String(a.accountNo || "").startsWith("ACC-") && a.status === "Pending Approval" ? "" : (a.accountNo || "")); setApproveErr(""); setApproveModal(a); };
   const confirmApprove = () => {
+    const blocks = quoteBlocks(approveModal);
+    if (blocks.length) { setApproveErr(`The discount on ${blocks.map(b => b.quote.quoteNo || b.quote.id).join(", ")} is not approved yet. It must be approved in Approvals & Pricing before the account number is issued.`); return; }
     const no = approveAcctNo.trim();
     if (!no) { setApproveErr("Account number is required to approve."); return; }
     const dup = accounts.some(a => a.id !== approveModal.id && (a.accountNo || "").trim().toLowerCase() === no.toLowerCase());
@@ -968,6 +976,17 @@ function Accounts({accounts, setAccounts, onDeleteAccount, opps, activities, set
       billingPincode: billing.pincode || form.billingPincode,
     } : {};
     const clean = sanitizeObj({...form, ...synced, ...billingSynced});
+    // Only Finance, Admin, MD or Director make an account Active, through Approve
+    // (which checks the discount approval and issues the account number).
+    const prevStatus = modal.mode === "edit" ? (accounts.find(a => a.id === clean.id)?.status || "") : "";
+    if (clean.status === "Active" && prevStatus !== "Active" && !canApprove) {
+      setFormErrors({ status: "Only Finance, Admin, MD or Director can make an account Active, by approving it and issuing its account number." });
+      return;
+    }
+    if (clean.status === "Active" && prevStatus !== "Active" && canApprove && quoteBlocks(clean).length) {
+      setFormErrors({ status: `The discount on ${quoteBlocks(clean).map(b => b.quote.quoteNo || b.quote.id).join(", ")} is not approved yet. Approve it in Approvals & Pricing first.` });
+      return;
+    }
     if (modal.mode === "add") setAccounts(p => [...p, {...clean}]);
     else setAccounts(p => p.map(a => a.id === clean.id ? {...clean} : a));
     setModal(null); setDetail(null); setFormErrors({});
@@ -1319,7 +1338,7 @@ function Accounts({accounts, setAccounts, onDeleteAccount, opps, activities, set
             </div>
           </div>
           {/* Legacy single-address input removed — managed via Address Book section below */}
-          <div className="form-row"><div className="form-group"><label>Status</label><select value={form.status} onChange={e => setForm(f => ({...f,status:e.target.value}))}><option>Active</option><option>Prospect</option><option>Pending Approval</option><option>Inactive</option></select></div><div className="form-group"><label>Segment</label><select value={form.segment} onChange={e => setForm(f => ({...f,segment:e.target.value}))}>{["Enterprise","Mid-Market","SMB","Government","Association"].map(s => <option key={s}>{s}</option>)}</select></div></div>
+          <div className="form-row"><div className="form-group"><label>Status</label><select value={form.status} onChange={e => setForm(f => ({...f,status:e.target.value}))}><option disabled={!canApprove && (accounts.find(a => a.id === form.id)?.status || "") !== "Active"}>Active</option><option>Prospect</option><option>Pending Approval</option><option>Inactive</option></select><FormError error={formErrors.status}/></div><div className="form-group"><label>Segment</label><select value={form.segment} onChange={e => setForm(f => ({...f,segment:e.target.value}))}>{["Enterprise","Mid-Market","SMB","Government","Association"].map(s => <option key={s}>{s}</option>)}</select></div></div>
           {/* Account-wide contact block — read by the AI agents' selection
               rules (Phase 0). Outranks per-contact settings: a "Yes" here
               stops every automated follow-up for the whole account. */}
@@ -1451,6 +1470,11 @@ function Accounts({accounts, setAccounts, onDeleteAccount, opps, activities, set
             <button className="btn btn-sec" onClick={() => { setApproveModal(null); setApproveErr(""); }}>Cancel</button>
             <button className="btn btn-primary" onClick={confirmApprove}><BadgeCheck size={14}/>{approveModal.status === "Active" ? "Save Number" : "Approve & Activate"}</button>
           </>}>
+          {quoteBlocks(approveModal).length > 0 && (
+            <div style={{marginBottom:12,padding:"10px 14px",background:"#FEF2F2",border:"1px solid #FECACA",borderRadius:8,fontSize:12.5,color:"#991B1B"}}>
+              <strong>Discount not approved.</strong> The account number can't be issued until the discount on {quoteBlocks(approveModal).map(b => `${b.quote.quoteNo || b.quote.id} (${b.reason})`).join(", ")} is approved in Approvals &amp; Pricing.
+            </div>
+          )}
           <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:14,padding:"10px 14px",background:"#FFFBEB",border:"1px solid #FDE68A",borderRadius:8}}>
             <BadgeCheck size={18} style={{color:"#B45309",flexShrink:0}}/>
             <div style={{fontSize:12.5,color:"#92400E"}}>

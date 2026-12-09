@@ -642,6 +642,11 @@ export default function HansQuoteBuilder({
       // non-Draft status when re-saving an edit (e.g. already Sent).
       status: isEdit ? (editQuote.status || "Draft") : "Draft",
       approvalStatus: needsApproval ? "Pending" : "Not Required",
+      // A fresh request for approval: when it started (the console's "waiting
+      // since"), and no earlier approver's name left on it.
+      ...(needsApproval && (!isEdit || editQuote.approvalStatus !== "Pending")
+        ? { approvalRequestedAt: new Date().toISOString(), approvedBy: "", approvedAt: "", approvalNotes: "", rejectedReason: "" }
+        : {}),
       // Register shows totals in ₹L (lakh) — keep its convention.
       subtotal: +(summary.subtotal / 1e5).toFixed(2),
       discount: +((summary.overallDiscount + summary.prepaymentDisc) / 1e5).toFixed(2),

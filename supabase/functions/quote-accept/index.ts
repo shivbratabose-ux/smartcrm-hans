@@ -161,7 +161,7 @@ serve(async (req) => {
 
   const { data: q, error: qErr } = await admin
     .from("quotations")
-    .select("id, quote_no, title, account_id, contact_id, owner, status, items, subtotal, tax_type, tax_amount, discount, total, currency, validity, sent_date, expiry_date, accepted_date, supersedes_quote_id, is_final, terms, change_log, hosting, legal_name, pan, gstin, billing_address_snapshot")
+    .select("id, quote_no, title, account_id, contact_id, owner, status, items, subtotal, tax_type, tax_amount, discount, total, currency, validity, sent_date, expiry_date, accepted_date, supersedes_quote_id, is_final, terms, change_log, approval_status, hosting, legal_name, pan, gstin, billing_address_snapshot")
     .eq("accept_token", token)
     .eq("is_deleted", false)
     .maybeSingle();
@@ -198,6 +198,11 @@ serve(async (req) => {
   const changeLog = Array.isArray(q.change_log) ? q.change_log : [];
 
   if (action === "accept") {
+    // A quote whose discount is not approved cannot be accepted (e.g. it was
+    // re-edited after it was sent and went back for approval).
+    if (q.approval_status === "Pending" || q.approval_status === "Rejected") {
+      return json({ error: "This quote is being reviewed and can't be accepted yet. Your account manager will send you the final version.", quote: summary }, 409);
+    }
     if (!customer) return json({ error: "Please enter your name." }, 400);
     const { k, problems } = readKyc(body?.kyc);
     if (problems.length) return json({ error: `Please check: ${problems.join(", ")}.`, quote: summary }, 400);

@@ -8,7 +8,7 @@ import { useState, useEffect, useMemo } from "react";
 import { X, AlertTriangle, Check, Plus, Upload, FileText, RotateCcw, Download } from "lucide-react";
 import { statementCsv, SHARE_MODES } from "../lib/billing/revenueShare";
 import {
-  billingRun, expectedUsage, reconcileUsage, correctUsage, parseUsageRows, matchUsageRows, finaliseProblems, finalise, milestoneInvoice,
+  billingRun, heldFromRun, expectedUsage, reconcileUsage, correctUsage, parseUsageRows, matchUsageRows, finaliseProblems, finalise, milestoneInvoice,
   creditNote, netOfCredits, collectionFromInvoice, billingSettings, periodOf, periodLabel, addMonths, isPeriod, FREQUENCY_MONTHS,
 } from "../lib/billing/engine";
 import { loadBilling, saveUsage, saveInvoice, billingIsCloud } from "../lib/billing/store";
@@ -237,6 +237,11 @@ export default function BillingPanel({ quotes = [], setQuotes, accounts = [], se
           {msg && <div style={{ fontSize: 12.5, color: msg.bad ? "#B91C1C" : "#065F46", background: msg.bad ? "#FEF2F2" : "#ECFDF5", borderRadius: 8, padding: "8px 12px", marginBottom: 10 }}>{msg.text}</div>}
 
           {/* ── Invoice run ── */}
+          {data.phase === "ready" && tab === "run" && heldFromRun(quotes).length > 0 && (
+            <div style={{ fontSize: 12.5, color: "#92400E", background: "#FFFBEB", border: "1px solid #FDE68A", borderRadius: 8, padding: "8px 12px", marginBottom: 10 }}>
+              <b>Held from the run, discount not approved:</b> {heldFromRun(quotes).map((q) => `${q.quoteNo || q.id} (${accName(q.accountId, q.customer)})`).join(", ")}. They bill once approved in Approvals &amp; Pricing.
+            </div>
+          )}
           {data.phase === "ready" && tab === "run" && (
             run.length === 0 ? (
               <div style={{ border: "1px dashed var(--border)", borderRadius: 10, padding: "28px 20px", textAlign: "center", color: "var(--text3)", fontSize: 12.5 }}>
