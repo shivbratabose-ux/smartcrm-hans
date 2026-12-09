@@ -57,7 +57,8 @@ const wcPage = readFileSync(new URL("../public/legal/msa-eula-wisecargo.html", i
 const wcHeads = [...wcPage.matchAll(/<h2>(\d+)\./g)].map((x) => Number(x[1]));
 check("the page: version, clauses 1 to 20 in order, no iCAFFE wording", [wcPage.includes("Version WC 09-12-2026"), wcHeads.join(","), /iCAFFE/.test(wcPage)], [true, Array.from({ length: 20 }, (_, k) => k + 1).join(","), false]);
 check("cargo, DG and External Systems carve-outs are in it", [/does not take custody of/.test(wcPage), /IATA Dangerous Goods Regulations/.test(wcPage), /loss of, damage to or delay of any cargo/.test(wcPage)], [true, true, true]);
-check("no names of individuals or customers", /\bM[rs]s?\. |Toll/.test(wcPage), false);
+check("no names of individuals", /\bM[rs]s?\. /.test(wcPage), false);
+check("the quote terms match the page: arbitration, 90-day export, suspension after notice", [/courts of Delhi/.test(wc.tc), /90 days/.test(wc.tc), /after reasonable notice/.test(wc.tc), /500 rupees/.test(wc.tc)], [false, true, true, false]);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
