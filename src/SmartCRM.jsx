@@ -548,9 +548,19 @@ export default function SmartCRM() {
   const _quoteDesk = useMemo(() => {
     if (_financeRole) return true;
     const qc = masters?.quotation?.quoteConfig || {};
-    const ids = [...(Array.isArray(qc.approverIds) ? qc.approverIds : []), ...(Array.isArray(qc.accountsUserIds) ? qc.accountsUserIds : [])];
+    // People picked for an approval level count too, or they could not see the quotes they approve.
+    const levelIds = (Array.isArray(qc.approvalLevels) ? qc.approvalLevels : []).flatMap(l => Array.isArray(l?.userIds) ? l.userIds : []);
+    const ids = [...(Array.isArray(qc.approverIds) ? qc.approverIds : []), ...(Array.isArray(qc.accountsUserIds) ? qc.accountsUserIds : []), ...levelIds];
     return !!currentUser && ids.includes(currentUser);
   }, [masters, currentUser, _financeRole]);
+  // Approvals & Pricing console: Admin, MD, Director, and anyone picked as a quote approver or on an approval level.
+  const _canApprovals = useMemo(() => {
+    const role = String((orgUsers || []).find(u => u.id === currentUser)?.role || "").toLowerCase();
+    if (["admin", "md", "director"].includes(role)) return true;
+    const qc = masters?.quotation?.quoteConfig || {};
+    const levelIds = (Array.isArray(qc.approvalLevels) ? qc.approvalLevels : []).flatMap(l => Array.isArray(l?.userIds) ? l.userIds : []);
+    return !!currentUser && [...(Array.isArray(qc.approverIds) ? qc.approverIds : []), ...levelIds].includes(currentUser);
+  }, [masters, currentUser, orgUsers]);
   _scopeRef.current.quoteDesk = _quoteDesk;
   // Billing (Post-sales menu): Accounts, Finance and managers, as on the Quotations page.
   const _canBill = useMemo(() => _financeRole || _globalRole || accountsIds(masters?.quotation?.quoteConfig || {}, orgUsers || []).includes(currentUser), [_financeRole, _globalRole, masters, orgUsers, currentUser]);
@@ -2339,6 +2349,7 @@ export default function SmartCRM() {
         const contactEmailIndex = new Set();
         contacts.forEach(c => { if (c.email) contactEmailIndex.add(c.email.toLowerCase().trim()); });
 
+        const _bulkCanActivate = ["admin", "md", "director", "finance"].includes(String((orgUsers || []).find(u => u.id === currentUser)?.role || "").toLowerCase());
         const maxSeq = accounts.reduce((max, a) => {
           const m = a.accountNo?.match(/ACC-\d+-(\d+)/);
           return m ? Math.max(max, parseInt(m[1])) : max;
@@ -2389,7 +2400,9 @@ export default function SmartCRM() {
             ...enrichRow(r),
             id: acctId,
             accountNo: r.accountNo || `ACC-${year}-${String(maxSeq + insertIdx).padStart(3, '0')}`,
-            status: r.status || "Prospect",
+            // Only Finance, Admin, MD or Director make an account Active;
+            // anyone else's "Active" row goes to Finance's approval queue.
+            status: r.status === "Active" && !_bulkCanActivate ? "Pending Approval" : (r.status || "Prospect"),
             // Always set addresses[] from the CSV on insert. Empty array
             // is fine if the CSV had no address columns — the user will
             // see a directional prompt when they later add a contact.
@@ -2405,6 +2418,7 @@ export default function SmartCRM() {
           const existing = accounts.find(a => a.id === r.id);
           const existingAddrs = Array.isArray(existing?.addresses) ? existing.addresses : [];
           const enriched = enrichRow(r);
+          if (enriched.status === "Active" && existing?.status !== "Active" && !_bulkCanActivate) enriched.status = existing?.status || "Pending Approval";
           if (existingAddrs.length === 0) {
             const built = buildAddresses(r);
             if (built.length > 0) enriched.addresses = built;
@@ -2834,7 +2848,7 @@ export default function SmartCRM() {
       <ToastContainer />
       <a href="#main-content" className="skip-link">Skip to main content</a>
       <div className="app">
-        <Sidebar page={page} setPage={setPage} canBill={_canBill} collapsed={collapsed} setCollapsed={setCollapsed} tickets={visibleTickets} leads={visibleLeads} collections={visibleCollections} currentUser={currentUser} onLogout={logout} orgUsers={orgUsers} customPermissions={customPermissions} myUnreadCount={myUnreadCount} canRestore={canRestore} leaveApprovals={leaveApprovalCount} mobileOpen={mobileNavOpen} onMobileClose={()=>setMobileNavOpen(false)}/>
+        <Sidebar page={page} setPage={setPage} canBill={_canBill} canApprovals={_canApprovals} approvalsPending={_canApprovals ? (visibleQuotes || []).filter(q => q && !q.isDeleted && q.status !== "Revised" && q.approvalStatus === "Pending").length : 0} collapsed={collapsed} setCollapsed={setCollapsed} tickets={visibleTickets} leads={visibleLeads} collections={visibleCollections} currentUser={currentUser} onLogout={logout} orgUsers={orgUsers} customPermissions={customPermissions} myUnreadCount={myUnreadCount} canRestore={canRestore} leaveApprovals={leaveApprovalCount} mobileOpen={mobileNavOpen} onMobileClose={()=>setMobileNavOpen(false)}/>
         <div className="main">
           <Header page={page} onMenu={()=>setMobileNavOpen(true)} accounts={visibleAccounts} contacts={visibleContacts} opps={visibleOpps} tickets={visibleTickets} activities={visibleActivities} leads={visibleLeads} setPage={setPage} currentUser={currentUser} onLogout={logout} orgUsers={orgUsers} updates={visibleUpdates} myUnreadCount={myUnreadCount} onSyncAll={_canSyncAll ? syncAllToCloud : undefined} syncing={syncingAll}/>
           <div className="content" id="main-content" role="main">
@@ -2857,7 +2871,7 @@ export default function SmartCRM() {
             })()}
             {page==="dashboard"  && <Dashboard accounts={visibleAccounts} contacts={visibleContacts} opps={visibleOpps} tickets={visibleTickets} activities={visibleActivities} leads={visibleLeads} callReports={visibleCallReports} collections={visibleCollections} targets={visibleTargets} setPage={setPage} orgUsers={orgUsers} currentUser={currentUser}/>}
             {page==="leads"      && <Leads projects={visibleProjects} onToggleProject={toggleRecordProject} leadPrefill={leadPrefill} onLeadPrefillUsed={()=>setLeadPrefill(null)} leads={visibleLeads} setLeads={setLeads} accounts={visibleAccounts} contacts={visibleContacts} setContacts={setContacts} currentUser={currentUser} onConvertToOpp={convertLeadToOpp} orgUsers={orgUsers} activities={visibleActivities} setActivities={setActivitiesSlotted} callReports={visibleCallReports} setCallReports={setCallReportsSlotted} masters={masters} catalog={catalog} canDelete={canDelete} commLogs={commLogs} onRequestEditAccess={requestEditAccess} opps={visibleOpps} setUpdates={setUpdates}/>}
-            {page==="accounts"   && <Accounts accounts={visibleAccounts} setAccounts={setAccounts} onDeleteAccount={cascadeDeleteAccount} opps={visibleOpps} activities={visibleActivities} setActivities={setActivitiesSlotted} notes={notes} files={files} onAddNote={addNote} onAddFile={addFile} currentUser={currentUser} contacts={visibleContacts} setContacts={setContacts} tickets={visibleTickets} contracts={visibleContracts} collections={visibleCollections} leads={visibleLeads} orgUsers={orgUsers} callReports={visibleCallReports} setCallReports={setCallReportsSlotted} masters={masters} catalog={catalog} canDelete={canDelete} commLogs={commLogs} onRequestEditAccess={requestEditAccess}/>}
+            {page==="accounts"   && <Accounts quotes={quotes} accounts={visibleAccounts} setAccounts={setAccounts} onDeleteAccount={cascadeDeleteAccount} opps={visibleOpps} activities={visibleActivities} setActivities={setActivitiesSlotted} notes={notes} files={files} onAddNote={addNote} onAddFile={addFile} currentUser={currentUser} contacts={visibleContacts} setContacts={setContacts} tickets={visibleTickets} contracts={visibleContracts} collections={visibleCollections} leads={visibleLeads} orgUsers={orgUsers} callReports={visibleCallReports} setCallReports={setCallReportsSlotted} masters={masters} catalog={catalog} canDelete={canDelete} commLogs={commLogs} onRequestEditAccess={requestEditAccess}/>}
             {page==="contacts"   && <Contacts contacts={visibleContacts} setContacts={setContacts} onDeleteContact={cascadeDeleteContact} accounts={visibleAccounts} opps={visibleOpps} leads={visibleLeads} contracts={visibleContracts} activities={visibleActivities} setActivities={setActivitiesSlotted} callReports={visibleCallReports} setCallReports={setCallReportsSlotted} orgUsers={orgUsers} masters={masters} canDelete={canDelete} currentUser={currentUser} commLogs={commLogs} onRequestEditAccess={requestEditAccess}/>}
             {page==="pipeline"   && <Pipeline projects={visibleProjects} onToggleProject={toggleRecordProject} opps={visibleOpps} setOpps={setOpps} onDeleteOpp={cascadeDeleteOpp} accounts={visibleAccounts} contacts={visibleContacts} setContacts={setContacts} leads={visibleLeads} setLeads={setLeads} notes={notes} onAddNote={addNote} files={files} onAddFile={addFile} currentUser={currentUser} activities={visibleActivities} setActivities={setActivitiesSlotted} callReports={visibleCallReports} setCallReports={setCallReportsSlotted} orgUsers={orgUsers} masters={masters} catalog={catalog} onDealWon={handleDealWon} canDelete={canDelete} commLogs={commLogs} onRequestEditAccess={requestEditAccess} aiConfig={aiConfig}/>}
             {page==="activities" && <Activities activities={visibleActivities} setActivities={setActivitiesSlotted} callReports={visibleCallReports} accounts={visibleAccounts} contacts={visibleContacts} opps={visibleOpps} currentUser={currentUser} files={files} onAddFile={addFile} orgUsers={orgUsers} canDelete={canDelete} commLogs={commLogs} onRequestEditAccess={requestEditAccess}/>}
@@ -2866,7 +2880,7 @@ export default function SmartCRM() {
             {page==="contracts"  && <Contracts onOpenAgreements={()=>setPage("agreements")} contracts={visibleContracts} setContracts={setContracts} accounts={visibleAccounts} opps={visibleOpps} currentUser={currentUser} orgUsers={orgUsers} catalog={catalog} canDelete={canDelete} onGenerateRenewal={generateRenewalQuote} onGenerateRenewalOpp={generateRenewalOpportunity} commLogs={commLogs} onRequestEditAccess={requestEditAccess}/>}
             {page==="collections"&& <Collections collections={visibleCollections} setCollections={setCollections} accounts={visibleAccounts} contracts={visibleContracts} currentUser={currentUser} orgUsers={orgUsers} canDelete={canDelete} commLogs={commLogs} onRequestEditAccess={requestEditAccess}/>}
             {page==="projects"   && <Projects projects={visibleProjects} leads={visibleLeads} setProjects={setProjects} onDelivered={onProjectDelivered} accounts={visibleAccounts} opps={visibleOpps} contracts={visibleContracts} currentUser={currentUser} orgUsers={orgUsers} canDelete={canDelete} catalog={catalog}/>}
-            {(page==="quotations"||page==="billing"||page==="agreements") && <Quotations openPanel={page==="quotations"?"":page} onPanelClose={()=>setPage(lastPageRef.current||HOME_PAGE)} onPanelOpenQuote={(id)=>{setFocusQuoteId(id||"");setPage("quotations");}} focusQuoteId={page==="quotations"?focusQuoteId:""} onFocusDone={()=>setFocusQuoteId("")} quotes={visibleQuotes} setQuotes={setQuotes} aiConfig={aiConfig} accounts={visibleAccounts} contacts={visibleContacts} opps={visibleOpps} leads={visibleLeads} contracts={contracts} setContracts={setContracts} collections={collections} setCollections={setCollections} projects={projects} setProjects={setProjects} setActivities={setActivities} setUpdates={setUpdates} isFinance={_financeRole} commLogs={commLogs} setCommLogs={setCommLogs} currentUser={currentUser} orgUsers={orgUsers} catalog={catalog} masters={masters} canDelete={canDelete} isManager={_globalRole} onRequestEditAccess={requestEditAccess}/>}
+            {(page==="quotations"||page==="billing"||page==="agreements"||(page==="approvals"&&_canApprovals)) && <Quotations openPanel={page==="quotations"?"":page} onPanelClose={()=>setPage(lastPageRef.current||HOME_PAGE)} onPanelOpenQuote={(id)=>{setFocusQuoteId(id||"");setPage("quotations");}} focusQuoteId={page==="quotations"?focusQuoteId:""} onFocusDone={()=>setFocusQuoteId("")} quotes={visibleQuotes} setQuotes={setQuotes} aiConfig={aiConfig} accounts={visibleAccounts} contacts={visibleContacts} opps={visibleOpps} leads={visibleLeads} contracts={contracts} setContracts={setContracts} collections={collections} setCollections={setCollections} projects={projects} setProjects={setProjects} setActivities={setActivities} setUpdates={setUpdates} isFinance={_financeRole} commLogs={commLogs} setCommLogs={setCommLogs} currentUser={currentUser} orgUsers={orgUsers} catalog={catalog} masters={masters} canDelete={canDelete} isManager={_globalRole} onRequestEditAccess={requestEditAccess}/>}
             {page.startsWith("quote-accept/") && <QuoteAcceptLanding quoteId={page.replace(/^quote-accept\//,"")} quotes={quotes} setQuotes={setQuotes} accounts={accounts} contacts={contacts} contracts={contracts} setContracts={setContracts} setActivities={setActivities} currentUser={currentUser} onBack={()=>setPage("quotations")}/>}
             {page==="calendar"   && <CalendarView events={visibleEvents} setEvents={setEvents} activities={visibleActivities} setActivities={setActivitiesSlotted} callReports={visibleCallReports} setCallReports={setCallReportsSlotted} leads={visibleLeads} accounts={visibleAccounts} contacts={visibleContacts} opps={visibleOpps} currentUser={currentUser} orgUsers={orgUsers} canDelete={canDelete} commLogs={commLogs} holidays={masters.holidays} adminWorkTypes={masters.adminWorkTypes} onRequestEditAccess={requestEditAccess}/>}
             {page==="communications"&& <CommLog commLogs={visibleCommLogs} setCommLogs={setCommLogs} accounts={visibleAccounts} contacts={visibleContacts} opps={visibleOpps} currentUser={currentUser} canDelete={canDelete} orgUsers={orgUsers} catalog={catalog} onRespondEditAccess={respondEditAccess} aiConfig={aiConfig} setActivities={setActivities}/>}

@@ -1,4 +1,5 @@
 import { useState, useMemo } from "react";
+import { discountBlocker } from "../lib/quotation/approvalGate";
 import { Check, MessageCircle, FileText, Building2, User, Calendar, Receipt } from "lucide-react";
 import { fmt, today, uid, resolveAddress, formatAddress } from "../utils/helpers";
 import { TEAM_MAP, PROD_MAP } from "../data/constants";
@@ -51,6 +52,9 @@ export default function QuoteAcceptLanding({ quoteId, quotes, setQuotes, account
   const isTerminal = ["Accepted","Rejected","Expired","Revised"].includes(quote.status);
 
   const handleAccept = async () => {
+    // A quote whose discount is not approved cannot be accepted.
+    const block = discountBlocker(quote);
+    if (block) { alert(`This quote can't be accepted yet: ${block}. Its discount must be approved first.`); return; }
     if (!window.confirm(`Confirm acceptance of quote ${quote.quoteNo || quote.id} for ₹${quote.total}L total. This will lock the quote and create a contract draft.`)) return;
     const at = new Date().toISOString();
     let contractId = "", contractNo = "";

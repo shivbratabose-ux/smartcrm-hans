@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useMemo } from "react";
 import {
   LayoutDashboard, Building2, Users, TrendingUp, Activity,
   BarChart3, Ticket, Layers, SlidersHorizontal, ChevronLeft, LogOut,
-  UserPlus, Phone, FileText, DollarSign, Target, Calendar, ClipboardList, Mail, Upload, Bell, HelpCircle, Trash2, Briefcase, Gauge, Sparkles, UserCheck, Inbox, HeartHandshake, X, FileSignature
+  UserPlus, Phone, FileText, DollarSign, Target, Calendar, ClipboardList, Mail, Upload, Bell, HelpCircle, Trash2, Briefcase, Gauge, Sparkles, UserCheck, Inbox, HeartHandshake, X, FileSignature, ShieldCheck
 } from "lucide-react";
 import useIsMobile from '../hooks/useIsMobile';
 import { TEAM_MAP, PERMISSIONS, INIT_USERS } from '../data/constants';
@@ -20,7 +20,7 @@ const canAccess = (userId, module, orgUsers, customPermissions) => {
   return perm[module] && perm[module]!==false;
 };
 
-function Sidebar({page,setPage,canBill=false,collapsed:collapsedPref,setCollapsed,tickets,leads,collections,currentUser,onLogout,orgUsers,customPermissions,myUnreadCount,canRestore,leaveApprovals=0,mobileOpen=false,onMobileClose}) {
+function Sidebar({page,setPage,canBill=false,canApprovals=false,approvalsPending=0,collapsed:collapsedPref,setCollapsed,tickets,leads,collections,currentUser,onLogout,orgUsers,customPermissions,myUnreadCount,canRestore,leaveApprovals=0,mobileOpen=false,onMobileClose}) {
   // On a phone the sidebar is a slide-out drawer: always full-width labels,
   // and the collapse arrow becomes a close button.
   const isMobile = useIsMobile();
@@ -51,6 +51,8 @@ function Sidebar({page,setPage,canBill=false,collapsed:collapsedPref,setCollapse
     ]},
     {section:"Post-Sales",items:[
       {id:"quotations", label:"Quotations",  icon:<ClipboardList size={17}/>},
+      // Discount approvals and all pricing (Admin, MD, Director, quote approvers).
+      ...(canApprovals?[{id:"approvals",label:"Approvals & Pricing",icon:<ShieldCheck size={17}/>,badge:approvalsPending}]:[]),
       {id:"contracts",  label:"Contracts",   icon:<FileText size={17}/>},
       {id:"projects",   label:"Projects",    icon:<Briefcase size={17}/>},
       {id:"collections",label:"Collections", icon:<DollarSign size={17}/>,badge:overdueCollections},

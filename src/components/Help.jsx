@@ -263,9 +263,11 @@ const HELP_DATA = [
           {type:"steps", items:[
             "A Prospect / Won deal creates an account in 'Pending Approval' status",
             "A banner on the Accounts page lists accounts awaiting a finance-issued number",
+            "If the customer's quote has a discount that needs approval, it must first be approved in Approvals & Pricing (Admin, MD, Director or the quote approvers). Until then the approve action names the quote and refuses the number",
             "A Finance / Admin / MD / Director clicks the approve action and enters the account number from the accounting/ERP system",
             "The account becomes Active (and ARR is set from the won deal value)",
           ]},
+          {type:"para", text:"Only Finance, Admin, MD or Director can make an account Active. Accounts that others add by hand or by bulk upload as 'Active' go to the Finance queue as 'Pending Approval'. The first bill on a quote is raised only once its discount is approved and the account is Active with its number; a quote re-edited after acceptance is held from the monthly billing run until it is approved again."},
           {type:"heading", text:"FinID / ERP Code"},
           {type:"para", text:"The FinID / ERP Code is the finance/ERP customer code, set manually by the Finance team on the account (the system-generated Account No. is separate). Use it to reconcile the CRM with your accounting system. It is searchable from the Accounts search box."},
           {type:"tip", text:"Bulk-logged call reports can be linked to a customer by FinID — see Bulk Upload → Call Reports."},

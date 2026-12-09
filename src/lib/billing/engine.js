@@ -98,8 +98,12 @@ export function supersededFrom(quote, quotes = []) {
 }
 
 /** Quotes whose agreement can bill in a period: [{ quote, agreement, cut }]. */
+// A quote whose approval is explicitly Pending or Rejected (re-edited after it
+// was accepted) is held from the run until its discount is approved
+// (lib/quotation/approvalGate.js billingRunHold; older agreements are not stopped).
+const approvalHeld = (q) => q.approvalStatus === "Pending" || q.approvalStatus === "Rejected";
 export function billableAgreements(quotes = [], period) {
-  return (quotes || []).filter((q) => q && !q.isDeleted && q.status === "Accepted" && q.agreement && Array.isArray(q.agreement.lines) && q.agreement.status !== "Cancelled")
+  return (quotes || []).filter((q) => q && !q.isDeleted && q.status === "Accepted" && !approvalHeld(q) && q.agreement && Array.isArray(q.agreement.lines) && q.agreement.status !== "Cancelled")
     .map((q) => ({ quote: q, agreement: q.agreement, cut: supersededFrom(q, quotes) }))
     .filter(({ agreement, cut }) => agreement.lines.some((l) => l.billingClass !== "one_time" && activeFraction(lineTerm(l, cut), period, false) > 0
       || l.billingClass === "transaction" && usageBlock(l, period, agreement, cut)));
@@ -493,6 +497,11 @@ export function collectionFromInvoice(invoice, { today = "", by = "", creditDays
  * The whole run for a period: every billable agreement with its usage check,
  * invoice previews and milestones. Nothing is saved here.
  */
+/** Accepted agreements held from the run because their discount is not approved. */
+export function heldFromRun(quotes = []) {
+  return (quotes || []).filter((q) => q && !q.isDeleted && q.status === "Accepted" && q.agreement && approvalHeld(q));
+}
+
 export function billingRun({ quotes = [], period, usageRecords = [], invoices = [], config = {} }) {
   return billableAgreements(quotes, period).map(({ quote, agreement }) => {
     const months = new Set();
