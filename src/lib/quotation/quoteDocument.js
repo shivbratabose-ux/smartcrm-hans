@@ -46,11 +46,12 @@ import { BILLING_PROFILES } from "../../data/billingMasters.js";
 
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
-const SYMBOLS = { INR: "₹", USD: "$", EUR: "€", GBP: "£" };
-// An OrbisOne quotation writes US dollars as "US$" (OrbisOne quote rules, 9 Dec 2026).
-const ORBIS_SYMBOLS = { USD: "US$" };
-/** "₹", "$" ("US$" on an OrbisOne quotation), or the code and a space for a currency without a symbol here. */
-export const currencySymbol = (cur, { orbis = false } = {}) => (orbis && ORBIS_SYMBOLS[String(cur || "").toUpperCase()]) || SYMBOLS[String(cur || "INR").toUpperCase()] || `${String(cur).toUpperCase()} `;
+// US dollars print as "US$" on every quotation (OrbisOne quote rules, 9 Dec
+// 2026; all products from 9 Dec 2026): a bare "$" is ambiguous abroad.
+const SYMBOLS = { INR: "₹", USD: "US$", EUR: "€", GBP: "£" };
+/** "₹", "US$", or the code and a space for a currency without a symbol here. (`orbis` is kept for callers; it no longer changes anything.) */
+// eslint-disable-next-line no-unused-vars
+export const currencySymbol = (cur, _opts = {}) => SYMBOLS[String(cur || "INR").toUpperCase()] || `${String(cur).toUpperCase()} `;
 /** Formatters for a currency: inr = whole amounts, inrRate = unit rates (see below). */
 const moneyFor = (cur = "INR", opts = {}) => {
   const sym = currencySymbol(cur, opts), loc = String(cur || "INR").toUpperCase() === "INR" ? "en-IN" : "en-US";
@@ -474,6 +475,9 @@ export function quoteDocumentHtml(quote, opts = {}) {
 
   // "Server setup: not applicable" rows only where hosting was a real choice.
   const hansHosted = m.hosted && quote.hosting === "Hans" && quote.hans?.hostingAsked !== false;
+  // The DSC server (ICEGATE signing) is an India customs-filing item: not for a customer
+  // outside India, nor for a product that does not sign customs filings (WiseCargo).
+  const dscApplies = !m.international && !(m.product && PRODUCT_CONTENT[m.product.id]?.noDsc);
   const minimums = m.usage.filter((l) => l.minimum > 0);
   const hasFixed = m.subs.length > 0 || minimums.length > 0;
   const hasOneTimeSec = m.oneTime.length > 0 || hansHosted;
@@ -526,7 +530,7 @@ export function quoteDocumentHtml(quote, opts = {}) {
     secRow("One-time charges"),
     ...m.oneTime.map((l) => priceRow(++n, l)),
     hansHosted && !hasCode("AS01") ? noteRow(++n, "Server setup: not applicable, hosted by Hans Infomatic") : "",
-    hansHosted && !hasCode("AS02") ? noteRow(++n, "DSC server licence: not applicable, hosted by Hans Infomatic") : "",
+    hansHosted && dscApplies && !hasCode("AS02") ? noteRow(++n, "DSC server licence: not applicable, hosted by Hans Infomatic") : "",
     m.oneTime.length ? totRow("Total one-time charges", inr(t.oneTimeShown)) : "",
     D && t.overallOneTime > 0.5 ? totRow(`Less: discount ${m.overallPct}%`, "− " + inr(t.overallOneTime), "") + totRow("One-time charges after discount", inr(t.netOneTime)) : "",
   ].join("") : "";

@@ -32,6 +32,7 @@ import {
 import { orbisChecks, orbisNotesText, applyOrbisFix, isOrbisPlan, ORBIS_INSTALL_CODES } from "../lib/quotation/orbisRules";
 import { amsNotesText, isAmsOnly } from "../lib/quotation/amsNotes";
 import { eannexNotesText, isEannexOnly } from "../lib/quotation/eannexNotes";
+import { wisecargoNotesText, isWiseCargoOnly } from "../lib/quotation/wisecargoNotes";
 import { ORBIS_TERMS } from "../data/orbisQuote";
 import { computeAmc, amcRules, describeEscalation, amcTermText, LICENCE_MODEL } from "../lib/quotation/amc";
 import { saleTerms, frequencyOf, oneTimeAllowed, oneTimeTermsFor, oneTimeUnitPrice } from "../lib/quotation/saleTerms";
@@ -46,7 +47,7 @@ import { quoteProductOptions, rowSections, productsFromOpp, productsFromLines, p
 
 const today = () => toLocalISODate();
 // Amounts in the quote's currency: inr = whole amounts, inr2 = two decimals.
-const CURRENCY_SYMBOLS = { INR: "₹", USD: "$", EUR: "€", GBP: "£" };
+const CURRENCY_SYMBOLS = { INR: "₹", USD: "US$", EUR: "€", GBP: "£" };
 const moneyIn = (cur = "INR") => {
   const sym = CURRENCY_SYMBOLS[cur] || `${cur} `, loc = cur === "INR" ? "en-IN" : "en-US";
   return {
@@ -468,6 +469,9 @@ export default function HansQuoteBuilder({
   // E-Annex Ultra only: a licence per location with AMC, so no recurring-fee or prepayment notes.
   const eannexQuote = !orbisPlanLine && !amsQuote && isEannexOnly(picked.map(l => productIdOfRow(catByCode[l.productCode], catalog)));
   const eannexNotes = eannexQuote ? eannexNotesText({ validDays: validFor || Number(config.quoteValidityDays) || 7, hasLicence: picked.some(l => l.pricingModel === LICENCE_MODEL) }) : "";
+  // WiseCargo (with implementation, migration or e-AWB): notes that follow the WiseCargo® MSA.
+  const wisecargoQuote = !orbisPlanLine && !amsQuote && !eannexQuote && isWiseCargoOnly(picked.map(l => productIdOfRow(catByCode[l.productCode], catalog)));
+  const wisecargoNotes = wisecargoQuote ? wisecargoNotesText({ validDays: validFor || Number(config.quoteValidityDays) || 7, international, hasSubscription: picked.some(l => l.billingClass === "subscription"), gstPct: Number(config.gstRatePct) || 18 }) : "";
   // Hosting is asked only for software the customer could host themselves;
   // consumption services and always-Hans-hosted products (AMS) skip it.
   const hostingNeeded = picked.length === 0 || needsHostingChoice(picked, config);
@@ -496,9 +500,9 @@ export default function HansQuoteBuilder({
   // OrbisOne notes for an OrbisOne plan, the AMS notes for AMS services, else the standard terms.
   useEffect(() => {
     if (termsTouched) return;
-    setTermsText(orbisNotes || amsNotes || eannexNotes || defaultTermsText);
+    setTermsText(orbisNotes || amsNotes || eannexNotes || wisecargoNotes || defaultTermsText);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orbisNotes, amsNotes, eannexNotes, termsTouched]);
+  }, [orbisNotes, amsNotes, eannexNotes, wisecargoNotes, termsTouched]);
   // OrbisOne is billed quarterly, half-yearly or annually in advance: a new quote never starts monthly.
   useEffect(() => {
     if (editQuote || !orbisPlanLine || ORBIS_TERMS.billingFrequencies.includes(billingFrequency)) return;
@@ -1053,7 +1057,7 @@ export default function HansQuoteBuilder({
 
               {/* Terms & conditions — templates + free text + standard-term chips */}
               <div style={{ marginTop: 12 }} onChangeCapture={() => setTermsTouched(true)} onClickCapture={(e) => { if (e.target.closest("button")) setTermsTouched(true); }}>
-                <div style={{ ...lbl, marginBottom: 6 }}>Terms &amp; conditions{(orbisPlanLine || amsQuote || eannexQuote) && !termsTouched ? <span style={{ fontWeight: 500, textTransform: "none", letterSpacing: 0 }}> · {orbisPlanLine ? "OrbisOne" : amsQuote ? "AMS®" : "E-Annex Ultra"} commercial notes, written from this quote</span> : null}</div>
+                <div style={{ ...lbl, marginBottom: 6 }}>Terms &amp; conditions{(orbisPlanLine || amsQuote || eannexQuote || wisecargoQuote) && !termsTouched ? <span style={{ fontWeight: 500, textTransform: "none", letterSpacing: 0 }}> · {orbisPlanLine ? "OrbisOne" : amsQuote ? "AMS®" : eannexQuote ? "E-Annex Ultra" : "WiseCargo®"} commercial notes, written from this quote</span> : null}</div>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
                   {TC_TEMPLATES.map(t => (
                     <button key={t.id} type="button" className="btn btn-sec btn-xs" onClick={() => setTermsText(t.body)}>{t.name}</button>
@@ -1062,6 +1066,7 @@ export default function HansQuoteBuilder({
                   {orbisPlanLine && termsTouched && <button type="button" className="btn btn-sec btn-xs" title="Replace the text below with the standard OrbisOne commercial notes for this quote" onClick={() => setTermsTouched(false)}>OrbisOne notes</button>}
                   {amsQuote && termsTouched && <button type="button" className="btn btn-sec btn-xs" title="Replace the text below with the standard AMS® commercial notes for this quote" onClick={() => setTermsTouched(false)}>AMS® notes</button>}
                   {eannexQuote && termsTouched && <button type="button" className="btn btn-sec btn-xs" title="Replace the text below with the standard E-Annex Ultra commercial notes for this quote" onClick={() => setTermsTouched(false)}>E-Annex notes</button>}
+                  {wisecargoQuote && termsTouched && <button type="button" className="btn btn-sec btn-xs" title="Replace the text below with the standard WiseCargo® commercial notes for this quote" onClick={() => setTermsTouched(false)}>WiseCargo notes</button>}
                 </div>
                 <textarea rows={6} value={termsText} onChange={e => setTermsText(e.target.value)} placeholder="Pick a template above or type your own terms…" style={{ ...fieldStyle, resize: "vertical", fontFamily: "monospace", lineHeight: 1.5 }} />
                 <div style={{ ...lbl, margin: "8px 0 4px" }}>Standard terms (click to add)</div>
