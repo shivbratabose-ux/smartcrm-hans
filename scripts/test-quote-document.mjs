@@ -32,7 +32,7 @@ for (const s of ["About OrbisOne", "Your plan", "Features included", "Prices", "
   check(`section: ${s}`, t.includes(s), true);
 check("sections are numbered 1..9", (html.match(/<h2>\d+\. /g) || []).length, 9);
 check("plan features from the written list (Bill of Entry is live)", [t.includes("Bill of Entry job and ICEGATE filing"), t.includes("(by March 2027)")], [true, false]);
-check("minimum users from the price row", t.includes("Minimum users 5 users"), true);
+check("OrbisOne: the plan minimum is never printed", [t.includes("Minimum users"), t.includes("Hosting Hans")], [false, false]);
 check("hosted: server setup / DSC not applicable", [t.includes("Server setup: not applicable"), t.includes("DSC server licence: not applicable")], [true, true]);
 check("hosted: no server needed", t.includes("Not needed: OrbisOne is hosted by Hans Infomatic."), true);
 
@@ -50,8 +50,12 @@ const shown = { ...base, hans: { ...base.hans, showDiscount: true, overallDiscou
 const sm = quoteDocModel(shown, opts);
 const sh = quoteDocumentHtml(shown, opts);
 check("shown: list rate + discount %", [sm.subs[0].rate, sm.subs[0].discountPct], [2999, 10]);
-check("shown: Discount column", sh.includes('<th class="r">Discount</th>'), true);
-check("shown: overall discount row", text(sh).includes("Less: discount 5%"), true);
+// OrbisOne writes a shown discount beside the item (no Discount column); other products keep the column.
+check("shown, OrbisOne: discount beside the item, no column", [sh.includes('<th class="r">Discount</th>'), text(sh).includes("Per-user subscription, Orbis EDI Intelligent (list ₹2,999, 14.5% discount)")], [false, true]);
+const otherShown = { ...shown, items: shown.items.map((it) => (it.productCode === "OE02" ? { ...it, productCode: "XS01", name: "Another plan" } : it)) };
+const osh = quoteDocumentHtml(otherShown, opts);
+check("shown, other products: Discount column", osh.includes('<th class="r">Discount</th>'), true);
+check("shown, other products: overall discount row", text(osh).includes("Less: discount 5%"), true);
 check("shown and hidden net agree", Math.round(sm.totals.netSubs), Math.round(quoteDocModel({ ...base, hans: { ...base.hans, overallDiscountPct: 5 } }, opts).totals.subsShown));
 check("GST at 18% on the net subscription", Math.round(net.totals.gstSubs), Math.round(13495.5 * 0.18));
 
@@ -172,11 +176,18 @@ const rt = text(quoteDocumentHtml(real, { ...opts, catalog: amsCatalog }));
 check("quote: product subject, per-HBL rows on actual use, minimum shown, no monthly total", [rt.includes("Quotation for AMS - Ocean Consol"), /CSN Odex Upload Per HBL\/MBL ₹200 On actual use/.test(rt), /CFS Request Per HBL\/MBL ₹200 On actual use/.test(rt), rt.includes("Minimum billing: Ocean Consol Filing (SCMTR) Per month ₹1,500"), rt.includes("Total fixed recurring")], [true, true, true, true, false]);
 
 console.log("\nSaaS quotes keep their layout");
-const saasT = text(quoteDocumentHtml({ ...base, items: [...base.items, { ...base.items[1], productCode: "OE03", name: "Orbis EDI Pro" }] }, opts));
+const notOrbis = (q) => ({ ...q, items: q.items.map((it) => (it.productCode === "OE02" ? { ...it, productCode: "XS01", name: "Another plan" } : it)) });
+const saasT = text(quoteDocumentHtml(notOrbis({ ...base, items: [...base.items, { ...base.items[1], productCode: "XS02", name: "Another plan Pro" }] }), opts));
 check("not transactional", quoteDocModel(base, opts).transactional, false);
 const mixed = { ...ams, items: [...ams.items, { productCode: "OE02", name: "Orbis EDI Intelligent", pricingModel: "SaaS Subscription", qty: 5, months: 12, unitPriceResolved: 2999, discountPct: 0, lineTotal: 2999 * 60 }] };
 check("a SaaS product on the same quote keeps the SaaS layout", quoteDocModel(mixed, { ...amsOpts, priceRows: [...amsRows, ...HANS_CATALOGUE.filter((r) => r.code === "OE02")] }).transactional, false);
 check("fixed recurring first, total and ₹ GST per month kept, one-time last", [saasT.indexOf("A Fixed recurring charges") >= 0, saasT.includes("Total fixed recurring charges per month"), saasT.includes("GST on fixed recurring charges, per month ₹"), saasT.indexOf("Fixed recurring charges") < saasT.indexOf("One-time charges")], [true, true, true, true]);
+check("OrbisOne: one-time charges first, then the subscription; no GST rows on quarterly billing", [t.indexOf("A One-time charges") >= 0, t.indexOf("A One-time charges") < t.indexOf("B Subscription"), /GST (at|on|estimate)/.test(t), t.includes("Fixed recurring charges")], [true, true, false, false]);
+// The OrbisOne layout stays on OrbisOne quotations: other products keep "(self-hosted)" and "$".
+const otherSelf = text(quoteDocumentHtml(notOrbis({ ...base, hosting: "Client" }), opts));
+check("other products: self-hosted is still said on the product line", otherSelf.includes("(self-hosted)"), true);
+const otherUsd = quoteDocumentHtml(notOrbis({ ...base, currency: "USD", hans: { ...base.hans, currency: "USD", party: { ...base.hans.party, country: "UAE" } } }), opts);
+check("other products: US dollars keep the $ sign", [otherUsd.includes("Rate ($)"), otherUsd.includes("US$")], [true, false]);
 
 // ── OrbisOne Quote Builder v2 (7 Dec 2026) ──────────────────────────────
 console.log("\nOrbisOne quotation: plan content from the feature matrix");
@@ -204,10 +215,10 @@ check("Orbis EDI training covers customs users", text(quoteDocumentHtml(base, op
 console.log("\nOrbisOne quotation: self-hosted");
 const self = { ...biz, hosting: "Client", items: [...biz.items, obItem("OB21", 1, 50000, { months: 1, lineTotal: 50000 }), obItem("OB22", 1, 200000, { months: 1, lineTotal: 200000 })] };
 const st = text(quoteDocumentHtml(self, bizOpts));
-check("product line says self-hosted", [st.includes("Orbis One Business (self-hosted)"), st.includes("web-based SaaS)")], [true, false]);
+check("product line: web-based SaaS is said only when hosted", [st.includes("(self-hosted)"), st.includes("web-based SaaS)"), bt.includes("OrbisOne Business (web-based SaaS)")], [false, false, true]);
 check("about text: deployment on your own servers", st.includes("This quotation is for deployment on your own servers."), true);
 check("storage: not applicable", st.includes("Included storage Not applicable: your data is stored on your own servers"), true);
-check("server and DSC setup charged", [st.includes("Server Setup (self-hosted) One time ₹50,000"), st.includes("DSC Server Licence Setup (self-hosted) One time ₹2,00,000"), st.includes("not applicable, hosted by Hans")], [true, true, false]);
+check("server and DSC setup charged", [st.includes("Server setup One time ₹50,000 1 ₹50,000"), st.includes("Digital Signature Certificate (DSC) server licence setup One time ₹2,00,000 1 ₹2,00,000"), st.includes("not applicable, hosted by Hans")], [true, true, false]);
 check("server need as in the workbook", st.includes("at least 64 GB RAM and a quad-core Xeon processor, two static IP addresses and a 20 Mbps leased line"), true);
 
 console.log("\nOrbisOne quotation: customer outside India");
@@ -217,8 +228,8 @@ const im = quoteDocModel(intl, bizOpts);
 const ih = quoteDocumentHtml(intl, bizOpts);
 const it = text(ih);
 check("international, in US dollars", [im.international, im.currency], [true, "USD"]);
-check("amounts print with $ and no ₹", [it.includes("$68"), it.includes("$1,020"), it.includes("$1.01"), it.includes("₹"), ih.includes("Rate ($)")], [true, true, true, false, true]);
-check("no GST lines; taxes extra", [/GST/.test(it), it.includes("Taxes are not included")], [false, true]);
+check("amounts print with US$ and no ₹", [it.includes("US$68"), it.includes("US$1,020"), it.includes("US$1.01"), it.includes("₹"), ih.includes("Rate (US$)")], [true, true, true, false, true]);
+check("no GST anywhere; the first-year block says taxes are extra", [/GST/.test(it), it.includes("Excluding taxes"), it.includes("Taxes extra as applicable")], [false, true, true]);
 check("India customs features are left off", [im.features.some((f) => /ICEGATE|e-Sanchit|Duty Calculator/.test(f)), im.features.length], [false, 19]);
 check("about text without customs", [it.includes("Sales, operations, accounts and customer updates run on one shipment record"), it.includes("check filings")], [true, false]);
 check("training covers operations and accounts users", it.includes("covering operations and accounts users"), true);
@@ -226,7 +237,7 @@ check("payment by wire transfer", it.includes("International wire transfer (SWIF
 check("terms: no ICEGATE files, retention in US dollars", [it.includes("ICEGATE"), it.includes("charged at 5.95 US dollars per GB per month")], [false, true]);
 const entIntl = quoteDocModel({ ...intl, items: [obItem("OB04", 20, 75)] }, bizOpts);
 check("Enterprise outside India: its own positioning and Saathi", [entIntl.plan.find((r) => r[0] === "What it is for")[1], entIntl.plan.find((r) => r[0] === "Saathi included")[1]], ["A communication panel, the Orbis360 dashboard, warehouse management and everything in Business", "Reader, Watcher, Messenger, Collector and Approval Saathi"]);
-check("an India quote in rupees is unchanged", [bm.international, bm.currency, bt.includes("GST at 18%")], [false, "INR", true]);
+check("an India quote in rupees, billed annually: GST estimate in the first-year block", [bm.international, bm.currency, bt.includes("GST estimate at 18%")], [false, "INR", true]);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

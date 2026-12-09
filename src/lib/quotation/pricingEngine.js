@@ -236,6 +236,35 @@ export function resolveUnitPrice(product, opts = {}) {
   return { unitPrice: num(raw) / fx, missingRate: false };
 }
 
+/**
+ * A rupee amount of a price row (e.g. its minimum charge) in the quote's
+ * currency, by the row's own international rule: uplift, conversion, rounding.
+ */
+export function rowAmountInCurrency(product, amount, { currency, fx } = {}) {
+  const a = num(amount);
+  if (!currency || currency === "INR" || !(num(fx) > 0)) return a;
+  if (product && product.intlUpliftPct != null && product.intlUpliftPct !== "") {
+    const f = 10 ** Math.max(0, Math.min(4, Math.round(num(product.intlDecimals))));
+    return Math.round((a * (1 + num(product.intlUpliftPct) / 100) / num(fx)) * f + 1e-9) / f;
+  }
+  return a / num(fx);
+}
+
+/**
+ * What a price row adds to a quote line for computeLine: its rounding rule, its
+ * minimum charge in the quote's currency and, when a total is agreed for this
+ * quote (customTotal, e.g. OrbisOne installation and training), that total with
+ * the discount it works out to against the list charge (0 when at or above list).
+ * unitPrice: the row's resolved unit price in the quote's currency.
+ */
+export function rowLineRules(product = {}, { qty, unitPrice, discountPct = 0, currency, fx, customTotal = null } = {}) {
+  const minAmount = product.minAmount != null && product.minAmount !== "" ? rowAmountInCurrency(product, product.minAmount, { currency, fx }) : undefined;
+  const out = { roundDecimals: product.roundDecimals, minAmount, discountPct };
+  if (customTotal == null || customTotal === "") return out;
+  const listTotal = Math.max(Math.max(num(qty), num(product.minQty)) * num(unitPrice), num(minAmount));
+  return { ...out, fixedTotal: num(customTotal), listTotal, discountPct: listTotal > 0 ? Math.max(0, Math.round((1 - num(customTotal) / listTotal) * 10000) / 100) : 0 };
+}
+
 /** Is the customer outside India? A quote in a foreign currency, or a billing country that is not India. */
 export function isInternationalQuote({ currency, country } = {}) {
   if (currency && String(currency).toUpperCase() !== "INR") return true;
@@ -272,13 +301,25 @@ export function computeLine(line) {
   // Hybrid (minimumMode "differential"): the fixed fee is the anchor, and the
   // share of the difference to the variable charge is added or deducted.
   const differential = line.minimumMode === "differential" && floor > 0;
+  // A one-time charge can carry a minimum amount (line.minAmount, in the quote's
+  // currency): OrbisOne installation is per user, with a minimum charge.
   const grossPerPeriod = differential
     ? differentialCharge(floor, billedQty * unitPrice, differentialShare(line)).amount
-    : Math.max(billedQty * unitPrice, floor);
+    : Math.max(billedQty * unitPrice, floor, oneTime ? num(line.minAmount) : 0);
   // Yearly escalation (usage pricing): year 2 at +x%, year 3 at +x% again…
   const billedMonths = !oneTime && num(line.escalationPct) > 0 ? escalationMonths(effectiveMonths, line.escalationPct) : effectiveMonths;
-  const fullTotal = grossPerPeriod * billedMonths * (1 - discountPct / 100);
   const billingClass = billingClassOf(line);
+  // Rounding rule of a price row (line.roundDecimals; OrbisOne: whole currency
+  // units): a recurring line rounds its discounted unit rate, a one-time line
+  // its total. Without it nothing is rounded (the engine's default).
+  const places = line.roundDecimals == null || line.roundDecimals === "" ? null : 10 ** Math.max(0, Math.min(4, Math.round(num(line.roundDecimals))));
+  const rounded = (v) => (places == null ? v : Math.round(v * places + 1e-9) / places);
+  const fullTotal = oneTime && line.fixedTotal != null && line.fixedTotal !== ""
+    ? num(line.fixedTotal)                                         // a total agreed for this quote, replacing list and discount
+    : places != null && oneTime ? rounded(grossPerPeriod * (1 - discountPct / 100))
+    : places != null && !differential && floor === 0 && billingClass !== "transaction"
+      ? billedQty * rounded(unitPrice * (1 - discountPct / 100)) * billedMonths
+      : grossPerPeriod * billedMonths * (1 - discountPct / 100);
 
   // Variable (transaction) lines are billed on ACTUAL consumption: the quote
   // agrees a rate, not volume × rate. Only a contractual minimum is committed.
@@ -356,8 +397,11 @@ export function computeQuote(lines = [], header = {}, config = QUOTE_CONFIG) {
   const prepaymentDiscountPct = header.prepaymentApplicable
     ? num(header.prepaymentDiscountPct ?? config.prepaymentDiscountPctDefault)
     : 0;
-  // Workbook L36: prepay % of (subtotal − overall discount).
-  const prepaymentDisc = (subtotal - overallDiscount) * (prepaymentDiscountPct / 100);
+  // Workbook L36: prepay % of (subtotal − overall discount). With
+  // header.prepaymentOn "recurring" (OrbisOne: the annual-payment discount)
+  // it comes off the subscription only, never the one-time charges.
+  const prepaymentBase = header.prepaymentOn === "recurring" ? recurringSubtotal * (1 - overallDiscountPct / 100) : subtotal - overallDiscount;
+  const prepaymentDisc = prepaymentBase * (prepaymentDiscountPct / 100);
 
   const taxableBase = subtotal - overallDiscount - prepaymentDisc; // L37
   // A customer outside India is not charged GST (export of services).

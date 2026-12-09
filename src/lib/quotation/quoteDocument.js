@@ -9,8 +9,14 @@
 //
 // Rules:
 //   • The logo is always the Hans logo.
-//   • No "minimum monthly billing", "quarterly invoice" or "first-year value"
-//     rows (struck out on the approved sample).
+//   • No "minimum monthly billing" or "quarterly invoice" rows (struck out on
+//     the approved sample). An OrbisOne quotation billed annually in advance
+//     shows the first-year value (OrbisOne Quote Builder v2, 9 Dec 2026).
+//   • OrbisOne and Orbis EDI quotations follow that workbook (other products keep
+//     their layout, "$" and "(self-hosted)"): one-time charges
+//     first, then the subscription; no Discount column (a shown discount is
+//     written beside the item); add-on services in their own table; the plan
+//     minimum is never printed. Wording in data/orbisQuote.js (ORBIS_PRICE_TEXT).
 //   • Discounts are shown to the customer only when the quote says so
 //     (hans.showDiscount); otherwise rates are printed net.
 //   • A quote that still needs approval prints on the same letterhead (no
@@ -24,8 +30,8 @@
 //
 // Pure: builds an HTML string; no DOM. Tested in scripts/test-quote-document.mjs.
 import { isOneTimeModel, isInternationalQuote } from "./pricingEngine.js";
-import { orbisPlanContent, currencyWord, inQuoteCurrency, plainAmount } from "./orbisRules.js";
-import { ORBIS_TERMS } from "../../data/orbisQuote.js";
+import { orbisPlanContent, orbisPlanCode, orbisProductOf, orbisAddOnText, orbisSelfHostedKind, ORBIS_INSTALL_CODES, currencyWord, inQuoteCurrency, plainAmount } from "./orbisRules.js";
+import { ORBIS_TERMS, ORBIS_PRICE_TEXT, ORBIS_ADDON_ON_REQUEST } from "../../data/orbisQuote.js";
 import { companyOf } from "./company.js";
 import { groupOf, SERVICES_GROUP } from "./productGroups.js";
 import { HOSTING_LABEL } from "./handover.js";
@@ -40,11 +46,13 @@ import { BILLING_PROFILES } from "../../data/billingMasters.js";
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const SYMBOLS = { INR: "₹", USD: "$", EUR: "€", GBP: "£" };
-/** "₹", "$", or the code and a space for a currency without a symbol here. */
-export const currencySymbol = (cur) => SYMBOLS[String(cur || "INR").toUpperCase()] || `${String(cur).toUpperCase()} `;
+// An OrbisOne quotation writes US dollars as "US$" (OrbisOne quote rules, 9 Dec 2026).
+const ORBIS_SYMBOLS = { USD: "US$" };
+/** "₹", "$" ("US$" on an OrbisOne quotation), or the code and a space for a currency without a symbol here. */
+export const currencySymbol = (cur, { orbis = false } = {}) => (orbis && ORBIS_SYMBOLS[String(cur || "").toUpperCase()]) || SYMBOLS[String(cur || "INR").toUpperCase()] || `${String(cur).toUpperCase()} `;
 /** Formatters for a currency: inr = whole amounts, inrRate = unit rates (see below). */
-const moneyFor = (cur = "INR") => {
-  const sym = currencySymbol(cur), loc = String(cur || "INR").toUpperCase() === "INR" ? "en-IN" : "en-US";
+const moneyFor = (cur = "INR", opts = {}) => {
+  const sym = currencySymbol(cur, opts), loc = String(cur || "INR").toUpperCase() === "INR" ? "en-IN" : "en-US";
   return {
     inr: (n) => sym + Math.round(num(n)).toLocaleString(loc),
     inrRate: (n) => { const v = Math.round(num(n) * 100 + 1e-6) / 100; return sym + v.toLocaleString(loc, { minimumFractionDigits: Number.isInteger(v) ? 0 : 2, maximumFractionDigits: 2 }); },
@@ -161,7 +169,10 @@ export function quoteDocModel(quote, opts = {}) {
   // The quote's currency, and whether the customer is outside India (no GST).
   const currency = String(h.currency || quote.currency || "INR").toUpperCase();
   const international = h.international != null ? !!h.international : isInternationalQuote({ currency, country: h.party?.country });
-  const { inr } = moneyFor(currency);
+  // An OrbisOne / Orbis EDI quotation: the quote carries one of their plans.
+  const orbisCode = orbisPlanCode(quote.items || []);
+  const orbisPlan = orbisCode ? orbisPlanContent(orbisCode, { international }) : null;
+  const { inr, inrRate } = moneyFor(currency, { orbis: !!orbisPlan });
 
   const lines = (quote.items || []).filter((l) => l && (l.productCode || l.name)).map((l) => {
     const row = rowOf(l.productCode);
@@ -197,7 +208,7 @@ export function quoteDocModel(quote, opts = {}) {
       included: usage && num(l.unitPriceResolved) === 0 && row && row.rateSource !== "Slab" && num(row.listPrice) === 0 && row.listPrice != null,
       slabs: row?.rateSource === "Slab" ? slabTable(row.slabs, `${unit || "units"} per ${row.slabPeriod === "year" ? "year" : "month"}`) : null,
       row,
-      listRate: num(l.unitPriceResolved), discountPct: shownDisc,
+      listRate: num(l.unitPriceResolved), list: shownList, discountPct: shownDisc,
       // What the customer sees: list rate + discount when shown; otherwise the net rate.
       // A one-time licence's list price is the undiscounted licence; its one-time
       // discount (and a billing-frequency discount) joins the line discount.
@@ -206,6 +217,44 @@ export function quoteDocModel(quote, opts = {}) {
       net,
     };
   });
+  // OrbisOne: how each line is worded and shown. Rates are printed net; a shown
+  // discount is written beside the item ("list 1,20,000, 50% discount").
+  if (orbisPlan) {
+    const P = ORBIS_PRICE_TEXT;
+    const offPct = (list, net) => (list > 0 ? Math.round((1 - net / list) * 10000) / 100 : 0);
+    for (const l of lines) {
+      // A plan sold as a one-time licence is printed as the licence it is, not as a subscription.
+      const kind = l.code === orbisCode ? (l.oneTime ? "" : "plan") : ORBIS_INSTALL_CODES.includes(l.code) ? "install" : orbisSelfHostedKind(l.code) || (l.usage ? "addon" : "");
+      l.orbisKind = kind;
+      l.label = l.name; l.shownQty = l.qty; l.shownRate = l.qty ? l.net / l.qty : l.net; l.shownAmount = l.net;
+      if (kind === "plan") {
+        l.label = P.subscription.replace("{plan}", orbisPlan.name);
+        const pct = offPct(l.list, l.shownRate);
+        if (showDiscount && pct > 0.005) l.label += ` (list ${inrRate(l.list)}, ${pct}% discount)`;
+      } else if (kind === "install") {
+        l.label = P.install;
+        const listTotal = l.listRate * l.qty;
+        const pct = offPct(listTotal, l.net);
+        // A custom charge replaces the list charge and its discount: nothing is annotated.
+        if (showDiscount && pct > 0.005 && h.customInstall == null) l.label += ` (list ${inr(listTotal)}, ${pct}% discount)`;
+        // A total that does not divide evenly by the users prints as one amount.
+        if (l.qty && Math.abs(l.shownRate - Math.round(l.shownRate)) > 0.004) { l.shownRate = l.net; l.shownQty = 1; }
+      } else if (kind === "server" || kind === "dsc") {
+        l.label = P[kind];
+      } else if (kind === "addon") {
+        const t = orbisAddOnText(l.code);
+        l.label = t ? t.service : String(l.name).replace(/^Orbis (One|EDI)\s*[—–:-]\s*/i, "");
+        if (t) l.basis = t.basis;
+        // The quoted rate: list less the line and overall discounts, to two decimals.
+        l.shownRate = Math.round(l.listRate * (1 - num(l.discountPct) / 100) * (1 - overallPct / 100) * 100 + 1e-6) / 100;
+        const pct = offPct(l.listRate, l.shownRate);
+        if (showDiscount && pct > 0.005) l.label += ` (${pct}% off)`;
+      } else if (!kind && !l.usage) {
+        const pct = offPct(l.list, l.shownRate);
+        if (showDiscount && pct > 0.005) l.label += ` (list ${inrRate(l.list)}, ${pct}% discount)`;
+      }
+    }
+  }
   const oneTime = lines.filter((l) => l.oneTime);
   const subs = lines.filter((l) => !l.oneTime && !l.usage);
   const usage = lines.filter((l) => l.usage && !l.trade);
@@ -231,23 +280,23 @@ export function quoteDocModel(quote, opts = {}) {
   const pContent = (product && PRODUCT_CONTENT[product.id]) || {};
   const brand = pContent.brand || product?.name || main?.name || "the software";
   // The quotation's subject: the product for transaction-model quotes (never a charge line).
-  const planName = transactional ? product.name || product.id : (mainIsPlan ? main?.name : "") || product?.name || main?.name || "Software";
+  const planName = orbisPlan ? orbisPlan.name : transactional ? product.name || product.id : (mainIsPlan ? main?.name : "") || product?.name || main?.name || "Software";
   const hosted = quote.hosting !== "Client";
   const validUntil = quote.expiryDate || addDays(quote.createdDate, num(cfg.quoteValidityDays) || 7);
   const customer = h.party?.name || quote.legalName || "";
 
   const plan = [];
   if (main) {
-    const orbis = orbisPlanContent(main.code, { international });
-    const pc = orbis ? { purpose: orbis.purpose, extra: [["Saathi included", orbis.saathi]] } : PLAN_CONTENT[main.code] || {};
+    const pc = orbisPlan ? { purpose: orbisPlan.purpose, extra: [["Saathi included", orbisPlan.saathi]] } : PLAN_CONTENT[main.code] || {};
     plan.push(["Plan", planName]);
     if (pc.purpose) plan.push(["What it is for", pc.purpose]);
     (pc.extra || []).forEach((r) => plan.push(r));
-    if (num(mainRow?.minQty) > 0) plan.push(["Minimum users", `${mainRow.minQty} users`]);
+    // OrbisOne: the plan minimum is an internal rule and is never printed.
+    if (!orbisPlan && num(mainRow?.minQty) > 0) plan.push(["Minimum users", `${mainRow.minQty} users`]);
     const d = String(mainRow?.description || "");
     const gb = /(\d+)\s*GB document storage/i.exec(d); if (gb) plan.push(["Included storage", hosted ? `${gb[1]} GB, shared by all users of your company` : "Not applicable: your data is stored on your own servers"]);
     const wa = /(\d+)\s*WhatsApp messages/i.exec(d); if (wa) plan.push(["WhatsApp messages included", `${wa[1]} messages a month, shared by all users of your company`]);
-    if (quote.hosting && h.hostingAsked !== false) plan.push(["Hosting", HOSTING_LABEL[quote.hosting] || quote.hosting]);
+    if (!orbisPlan && quote.hosting && h.hostingAsked !== false) plan.push(["Hosting", HOSTING_LABEL[quote.hosting] || quote.hosting]);
   }
 
   const template = product ? getQuoteTemplate(product.id) : null;
@@ -271,7 +320,32 @@ export function quoteDocModel(quote, opts = {}) {
     revenueShare: trade.length > 0, hybrid: usage.some((l) => l.fixedFee), subscription: subs.length > 0, usage: usage.length > 0,
   });
   const fillCtx = { product: brand, company: company.name, customer, validUntil: longDate(validUntil) };
-  const planContent = main ? orbisPlanContent(main.code, { international }) || PLAN_CONTENT[main.code] || null : null;
+  const planContent = orbisPlan || (main ? PLAN_CONTENT[main.code] || null : null);
+  // OrbisOne price table: A one-time charges, B subscription, C first-year value (annual billing only), add-ons.
+  let orbis = null;
+  if (orbisPlan) {
+    const P = ORBIS_PRICE_TEXT;
+    const hansHosted = hosted && quote.hosting === "Hans" && h.hostingAsked !== false;
+    const ofKind = (k) => oneTime.filter((l) => l.orbisKind === k);
+    const first = [
+      ...ofKind("install"),
+      ...(ofKind("server").length ? ofKind("server") : hansHosted ? [{ note: P.serverHosted }] : []),
+      ...(ofKind("dsc").length ? ofKind("dsc") : hansHosted ? [{ note: P.dscHosted }] : !hosted && international ? [{ note: P.dscOutsideIndia }] : []),
+      ...oneTime.filter((l) => !l.orbisKind),
+    ];
+    const annual = String(h.billingFrequency || "") === "Annual";
+    const annPct = annual && (h.prepaymentApplicable != null ? h.prepaymentApplicable : num(h.prepaymentDisc) > 0) ? num(h.prepaymentDiscountPct) : 0;
+    const firstYear = Math.round(netSubs * 12 * (1 - annPct / 100)) + Math.round(netOneTime);
+    const showGst = !international && h.showGst !== false;
+    orbis = {
+      planCode: orbisCode, productId: orbisProductOf(orbisCode), oneTime: first, oneTimeTotal: netOneTime, subs,
+      addOns: usage.map((l) => ({ service: l.label, basis: l.basis, rate: l.included ? "Included" : l.shownRate ? inrRate(l.shownRate) : "On request" })),
+      firstYear: annual && subs.length ? { amount: firstYear, annPct, showGst, gst: showGst ? Math.round(firstYear * gstPct / 100) : 0 } : null,
+    };
+    if (orbis.addOns.length) orbis.addOns.push({ ...ORBIS_ADDON_ON_REQUEST });
+  }
+  // The customer's tax number under the address (OrbisOne): GSTIN in India, Tax ID outside.
+  const taxId = orbisPlan ? String(h.party?.gstin || quote.gstin || "").trim() : "";
   // Terms for a customer outside India: no ICEGATE hand-over files, and the
   // data-retention charge in the quote's currency (OrbisOne Quote Builder v2).
   const fx = num(quote.exchangeRate) || num((cfg.currencies || []).find((c) => c.code === currency)?.fxToInr) || 0;
@@ -284,7 +358,9 @@ export function quoteDocModel(quote, opts = {}) {
     company, quote, customer, brand, planName, product, transactional, hosted, showDiscount, overallPct, gstPct, mainIsUsage: !!main && usage.includes(main),
     pending: awaitingApproval(quote),
     validUntil,
-    to: { contact: h.billing?.billingContactName || quote.billingContactName || "", company: customer, address: String(h.party?.address || quote.billingAddressSnapshot || "").split(/\n|,\s*/).map((s) => s.trim()).filter(Boolean) },
+    to: { contact: h.billing?.billingContactName || quote.billingContactName || "", company: customer, address: String(h.party?.address || quote.billingAddressSnapshot || "").split(/\n|,\s*/).map((s) => s.trim()).filter(Boolean), taxId: taxId ? `${international ? "Tax ID" : "GSTIN"}: ${taxId}` : "" },
+    orbis,
+    subject: `Quotation for ${planName}${orbis?.productId === "OrbisEDI" ? " customs clearance" : ""}`,
     about, plan,
     features: main ? featuresOf(mainRow, product, priceRows, new Set(), { international }) : [],
     featureNote: planContent?.featureNote || "",
@@ -343,14 +419,43 @@ const CSS = (m) => `
   .sign { margin-top: 14px; break-inside: avoid; }
 `;
 
+/** The price table of an OrbisOne quotation (m.orbis), with the add-on services under it. */
+function orbisPricesHtml(m, { inr, inrRate, sym }) {
+  const P = ORBIS_PRICE_TEXT, o = m.orbis;
+  let n = 0;
+  const line = (l) => `<tr><td>${++n}</td><td>${esc(l.label)}</td><td>${esc(l.basis)}</td><td class="r">${inrRate(l.shownRate)}</td><td class="r">${l.shownQty || ""}</td><td class="r">${inr(l.shownAmount)}</td></tr>`;
+  const note = (text) => `<tr><td>${++n}</td><td>${esc(text)}</td><td>One time</td><td></td><td></td><td></td></tr>`;
+  const sec = (letter, title) => `<tr class="sec"><td>${letter}</td><td colspan="5">${esc(title)}</td></tr>`;
+  const tot = (label, value) => `<tr class="tot"><td></td><td colspan="4">${esc(label)}</td><td class="r">${value}</td></tr>`;
+  const value = (label, basis, amount, cls = "") => `<tr${cls ? ` class="${cls}"` : ""}><td>${++n}</td><td colspan="2">${esc(label)}</td><td colspan="2">${esc(basis)}</td><td class="r">${amount}</td></tr>`;
+  let letter = 0; const L = () => String.fromCharCode(65 + letter++);
+  const fy = o.firstYear;
+  const rows = [
+    o.oneTime.length ? sec(L(), P.oneTimeSection) + o.oneTime.map((l) => (l.note ? note(l.note) : line(l))).join("") + (o.oneTime.some((l) => !l.note) ? tot(P.oneTimeTotal, inr(o.oneTimeTotal)) : "") : "",
+    o.subs.length ? sec(L(), P.subscriptionSection) + o.subs.map(line).join("") : "",
+    fy ? sec(L(), P.firstYearSection)
+      + value(P.firstYear.replace("{discount}", fy.annPct > 0 ? P.firstYearDiscount.replace("{pct}", String(+fy.annPct.toFixed(2))) : ""), m.international ? P.exTaxes : P.exGst, inr(fy.amount))
+      + (m.international ? value(P.taxesExtra, "", "") : fy.showGst ? value(P.gstEstimate.replace("{pct}", String(m.gstPct)), "", inr(fy.gst)) + value(P.firstYearWithGst, "", inr(fy.amount + fy.gst), "tot") : value(P.gstExtra, "", "")) : "",
+  ].join("");
+  const addOns = o.addOns.length ? `
+    <p style="margin:10px 0 3px"><b>${esc(P.addOnHeading)}</b></p>
+    <table class="pr pr2"><thead><tr><th style="width:26px"></th><th>Service</th><th>Basis</th><th class="r">Rate (${sym})</th></tr></thead><tbody>
+      ${o.addOns.map((a, i) => `<tr><td>${i + 1}</td><td>${esc(a.service)}</td><td>${esc(a.basis)}</td><td class="r">${esc(a.rate)}</td></tr>`).join("")}
+    </tbody></table>` : "";
+  return `
+    <table class="pr"><thead><tr><th style="width:26px"></th><th>Description</th><th>Basis</th><th class="r">Rate (${sym})</th><th class="r">Users / qty</th><th class="r">Amount (${sym})</th></tr></thead><tbody>
+      ${rows}
+    </tbody></table>${addOns}`;
+}
+
 const kv = (rows) => `<table class="kv"><tbody>${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</tbody></table>`;
 
 /** The quotation as a complete HTML page. */
 export function quoteDocumentHtml(quote, opts = {}) {
   const m = quoteDocModel(quote, opts);
   const c = m.company, t = m.totals;
-  const { inr, inrRate } = moneyFor(m.currency);
-  const sym = currencySymbol(m.currency).trim();
+  const { inr, inrRate } = moneyFor(m.currency, { orbis: !!m.orbis });
+  const sym = currencySymbol(m.currency, { orbis: !!m.orbis }).trim();
   let sec = 0; const H = (title) => `<h2>${++sec}. ${esc(title)}</h2>`;
   const D = m.showDiscount;
   const cols = D ? 6 : 5;
@@ -429,7 +534,7 @@ export function quoteDocumentHtml(quote, opts = {}) {
     : (hasFixed ? gstLine("GST on fixed recurring charges, per month", inr(t.gstSubs)) : "")
       + (m.usage.length ? gstLine("GST on variable charges", "On each invoice", true) : "")
       + gstOneTimeLine();
-  const prices = `
+  const prices = m.orbis ? orbisPricesHtml(m, { inr, inrRate, sym }) : `
     <table class="pr"><thead><tr><th style="width:26px"></th><th>Description</th><th>Basis</th><th class="r">Rate (${sym})</th>${D ? '<th class="r">Discount</th>' : ""}<th class="r">Users / qty</th><th class="r">Amount (${sym})</th></tr></thead><tbody>
       ${sections}
       ${m.international
@@ -453,18 +558,18 @@ export function quoteDocumentHtml(quote, opts = {}) {
     </div>
     <div class="title">QUOTATION</div>
     <div class="top">
-      <div>To,<br>${m.to.contact ? `<b>${esc(m.to.contact)}</b><br>` : ""}<b>${esc(m.to.company)}</b>${m.to.address.slice(0, 4).map((a) => `<br>${esc(a)}`).join("")}</div>
+      <div>To,<br>${m.to.contact ? `<b>${esc(m.to.contact)}</b><br>` : ""}<b>${esc(m.to.company)}</b>${m.to.address.slice(0, 4).map((a) => `<br>${esc(a)}`).join("")}${m.to.taxId ? `<br>${esc(m.to.taxId)}` : ""}</div>
       <table class="meta"><tbody>
         <tr><td>Quotation no.</td><td>${esc(quote.quoteNo || "")}</td></tr>
         <tr><td>Date</td><td>${esc(fmtDate(quote.createdDate))}</td></tr>
         ${m.validUntil ? `<tr><td>Valid until</td><td>${esc(fmtDate(m.validUntil))}</td></tr>` : ""}
-        <tr><td>Product</td><td>${esc(m.planName)}${!m.transactional && m.subs.length ? (m.hosted ? " (web-based SaaS)" : " (self-hosted)") : ""}</td></tr>
+        <tr><td>Product</td><td>${esc(m.planName)}${!m.transactional && m.subs.length ? (m.hosted ? " (web-based SaaS)" : m.orbis ? "" : " (self-hosted)") : ""}</td></tr>
         ${who.name ? `<tr><td>Prepared by</td><td>${esc(who.name)}</td></tr>` : ""}
         ${contactLine ? `<tr><td>Contact</td><td>${esc(contactLine)}</td></tr>` : ""}
         ${m.pending ? '<tr><td>Status</td><td class="pend">Draft, subject to approval <sup>*</sup></td></tr>' : ""}
       </tbody></table>
     </div>
-    <p style="margin-top:16px"><b>Subject: Quotation for ${esc(m.planName)}</b></p>
+    <p style="margin-top:16px"><b>Subject: ${esc(m.subject)}</b></p>
     <p>Dear Sir / Madam,</p>
     <p>Thank you for the time you gave us to understand your operation. Following our discussion, we are pleased to share this quotation for ${esc(m.planName)}${m.customer ? ` for ${esc(m.customer)}` : ""}. It sets out the plan, the prices, the implementation and the terms.</p>
 

@@ -75,6 +75,17 @@ check("office from the rep's branch; mapping editable; fallback", [officeOf({ br
 check("format", formatOfficeQuoteNo("CCU", 45, "23-24"), "CCU/SQ/0045/2324");
 check("classic format still available", (await nextQuoteNo(counter(12), { ...QUOTE_CONFIG, quoteNumberFormat: "classic" }, [], NOV)).quoteNo, "SQ/M000013/26-27");
 
+console.log("\nOne number series for all offices (OrbisOne quotation rules, 9 Dec 2026)");
+const SHARED = { quoteNumberFormat: "office", quoteNumberSeries: "shared", quoteSharedStart: { "26-27": 51 } };
+const one = (start) => { let n = 0; return async (k, min) => { seen = [k, min ?? null]; n = Math.max(n + 1, min || 1, start); return n; }; };
+const sharedCounter = one(0);
+check("first new number of FY 2627 is 0051, whatever the office", [await nextQuoteNo(sharedCounter, SHARED, [], NOV, { office: "DEL" }), seen], [{ quoteNo: "DEL/SQ/0051/2627", provisional: false }, ["quote:ALL:26-27", 51]]);
+check("the next office carries on in the same series", (await nextQuoteNo(sharedCounter, SHARED, [], NOV, { office: "BOM" })).quoteNo, "BOM/SQ/0052/2627");
+await nextQuoteNo(one(0), SHARED, [], new Date(2027, 3, 1), { office: "DEL" });
+check("the series restarts each April", seen, ["quote:ALL:27-28", 1]);
+check("offline guess: above every office's numbers of the year", (await nextQuoteNo(offline, SHARED, [{ quoteNo: "DEL/SQ/0058/2627" }, { quoteNo: "CCU/SQ/0061/2627" }, { quoteNo: "DEL/SQ/0099/2526" }], NOV, { office: "BOM" })), { quoteNo: "BOM/SQ/0062/2627", provisional: true });
+check("default stays one series per office", [QUOTE_CONFIG.quoteNumberSeries, (await nextQuoteNo(rec, OFF, [], NOV, { office: "DEL" })).quoteNo, seen[0]], ["office", "DEL/SQ/0006/2627", "quote:DEL:26-27"]);
+
 console.log("\nCompany details on quotes and bills");
 check("defaults from Hans' quotations", [companyOf({}).name, companyOf({}).signatoryName, companyOf({}).sac], ["Hans Infomatic Pvt. Ltd.", "Parvinder Singh", "997331"]);
 check("registration numbers print only once entered", [registrationLine(companyOf({})), registrationLine(companyOf({ company: { cin: "X1", gstin: "G1" } }))], ["", "CIN: X1 · GSTIN: G1"]);

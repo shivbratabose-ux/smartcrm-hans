@@ -1,5 +1,5 @@
 // OrbisOne quotation rules (plans, features, add-on rules, standard terms).
-// Source: the OrbisOne Quote Builder v2 workbook of 7 Dec 2026, which follows
+// Source: the OrbisOne Quote Builder v2 workbook (state of 9 Dec 2026), which follows
 // the Orbis One and Orbis EDI Sales Pricing and Feature Guides of 27 Oct 2026
 // and the release tags on www.orbisone.info (14 Nov 2026).
 // Prices are NOT here: they stay in the price list (data/quotationMasters.js,
@@ -121,6 +121,48 @@ export const ORBIS_ROW_RULES = {
 export const ORBIS_SELF_HOSTED_ROWS = {
   OrbisOne: { server: "OB21", dsc: "OB22" },
   OrbisEDI: { server: "OE21", dsc: "OE22" },
+};
+
+/**
+ * The pay-per-use add-on services, in the order they are printed:
+ * [OrbisOne row, Orbis EDI row, service as printed, basis as printed].
+ * Rates and discounts come from the price rows; who may be offered what is in ORBIS_ROW_RULES.
+ */
+export const ORBIS_ADDONS = [
+  ["OB11", "OE11", "Reader Saathi AI document reading", "Per page"],
+  ["OB12", "OE12", "Additional cloud data storage", "Per GB per month above the included allowance"],
+  ["OB13", "OE13", "e-Invoice transmission to the GST portal", "Per transmission"],
+  ["OB14", "OE14", "Ocean container tracking", "Per container"],
+  ["OB15", "OE15", "eAWB transmission to the airline", "Per AWB"],
+  ["OB16", "OE16", "Air Import Consol filing", "Per transmission"],
+  ["OB17", "OE17", "Sea Import Consol filing (SCMTR)", "Per transmission"],
+  ["OB18", "OE10", "SEZ filing services", "Per user per month"],
+];
+/** Printed last in the add-on table: its rate is not a number. */
+export const ORBIS_ADDON_ON_REQUEST = { service: "WhatsApp messages above the included allowance", basis: "Per message", rate: "On request" };
+
+/** Wording of the price table on an OrbisOne quotation. {plan} is the plan's name. */
+export const ORBIS_PRICE_TEXT = {
+  install: "Installation and training",
+  server: "Server setup",
+  dsc: "Digital Signature Certificate (DSC) server licence setup",
+  subscription: "Per-user subscription, {plan}",
+  serverHosted: "Server setup: not applicable, hosted by Hans Infomatic",
+  dscHosted: "DSC server licence: not applicable, hosted by Hans Infomatic",
+  dscOutsideIndia: "DSC server licence: not applicable outside India",
+  oneTimeSection: "One-time charges",
+  oneTimeTotal: "Total one-time charges",
+  subscriptionSection: "Subscription",
+  firstYearSection: "First-year value",
+  firstYear: "12 months of subscription{discount} plus one-time charges",
+  firstYearDiscount: " (after {pct}% annual-payment discount)",
+  exGst: "Excluding GST",
+  exTaxes: "Excluding taxes",
+  gstEstimate: "GST estimate at {pct}%",
+  gstExtra: "GST extra as applicable",
+  taxesExtra: "Taxes extra as applicable",
+  firstYearWithGst: "First-year value including GST",
+  addOnHeading: "Add-on services (pay per use, activated on request)",
 };
 
 /** Words that must never appear on an OrbisOne quotation: document reading is "Reader Saathi". */
