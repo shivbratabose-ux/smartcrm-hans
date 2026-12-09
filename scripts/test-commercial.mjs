@@ -121,7 +121,7 @@ const wt = text(quoteDocumentHtml({ ...doc, items: wh, hans: { party: { name: "H
 check("platform floor is a committed minimum (older lines carry minMonthFloor)", [wt.includes("Minimum billing: Manpower & Roster Management Per month ₹1,00,000"), wt.includes("Manpower & Roster Management Per flight ₹50 On actual use")], [true, true]);
 check("a ₹0 module prints Included, not On request", [wt.includes("MIS & Dashboard Per flight Included"), wt.includes("Per flight On request")], [true, false]);
 check("engine commits the platform floor", computeLine({ pricingModel: "PaaS Per-Flight", unitPriceResolved: 50, qty: 1500, months: 12, minMonthFloor: 100000 }).lineTotal, 1200000);
-check("SEZ filing per user is fixed recurring", billingClassOf(HANS_CATALOGUE.find((r) => r.code === "OB18")), "subscription");
+check("SEZ filing per user is a pay-per-use add-on (OrbisOne quotation rules, 9 Dec 2026)", billingClassOf(HANS_CATALOGUE.find((r) => r.code === "OB18")), "transaction");
 check("no variable section when there is none; letters stay in sequence", [saasOnly.includes("Variable charges"), saasOnly.includes("A Fixed recurring charges"), saasOnly.includes("B One-time charges")], [false, true, true]);
 
 console.log(`\n${pass} passed, ${fail} failed`);

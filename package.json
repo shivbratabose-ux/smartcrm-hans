@@ -29,7 +29,7 @@
     "test:assistant": "node scripts/test-quote-assistant.mjs",
     "test:productgroups": "node scripts/test-product-groups.mjs",
     "test:amc": "node scripts/test-amc.mjs",
-    "test:orbis": "node scripts/test-orbis-rules.mjs"
+    "test:orbis": "node scripts/test-orbis-rules.mjs && node scripts/test-orbis-acceptance.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.100.1",

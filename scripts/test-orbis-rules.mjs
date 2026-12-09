@@ -1,6 +1,6 @@
 // OrbisOne quotation rules (src/lib/quotation/orbisRules.js): plan content,
 // the commercial notes and the checks before sending, as the OrbisOne Quote
-// Builder v2 workbook (7 Dec 2026) works them out.
+// Builder v2 workbook (state of 9 Dec 2026) works them out.
 // Run: node scripts/test-orbis-rules.mjs
 import { HANS_CATALOGUE } from "../src/data/quotationMasters.js";
 import { ORBIS_PLANS, ORBIS_PLAN_CODES, ORBIS_FEATURES, ORBIS_ROW_RULES, ORBIS_SELF_HOSTED_ROWS } from "../src/data/orbisQuote.js";
@@ -49,20 +49,23 @@ const n = orbisNotes({ planCode: "OB03", minUsers: 10, rate: 3799, billingFreque
 check("nine notes", n.length, 9);
 check("1. prices in rupees, GST extra", n[0], "All prices are in Indian rupees and exclude GST and other government levies, which are charged as applicable.");
 check("2. billing frequency", n[1].startsWith("The subscription is billed quarterly in advance."), true);
-check("3. plan minimum and the rate for added users", n[2], "Billing is for at least the plan minimum of 10 users. Users added later are billed at 3,799 rupees per user per month from the month they are added.");
+check("3. users committed for the term, and the rate for added users", n[2], "The subscription covers 10 users, committed for the contract term. Users can be added at any time at 3,799 rupees per user per month from the month they are added; the number of users cannot be reduced below 10 during the term.");
+check("3. the users entered, when above the plan minimum", orbisNotes({ minUsers: 10, users: 15, rate: 3799 })[2].startsWith("The subscription covers 15 users,") && orbisNotes({ minUsers: 10, users: 15, rate: 3799 })[2].endsWith("cannot be reduced below 15 during the term."), true);
+check("2. the annual-payment discount is named only on annual billing", [orbisNotes({ minUsers: 10, rate: 3799, billingFrequency: "Annual", annualDiscountPct: 5 })[1].endsWith("The 5% annual-payment discount applies only while the subscription is paid annually in advance."), /annual-payment/.test(orbisNotes({ minUsers: 10, rate: 3799, billingFrequency: "Quarterly", annualDiscountPct: 5 })[1]), /annual-payment/.test(orbisNotes({ minUsers: 10, rate: 3799, billingFrequency: "Annual" })[1])], [true, false, false]);
+check("9. the contract months set on the quote", orbisNotes({ minUsers: 10, rate: 3799, contractMonths: 24 })[8].startsWith("Minimum contract term is 24 months."), true);
 check("4. hosted, with the uptime commitment", n[3], "The software is hosted on Hans Infomatic servers with a 98.5% uptime commitment. No Annual Licence Renewal applies to the SaaS subscription.");
 check("5. allowances, at the rates above", n[4].endsWith("are billed by use at the rates above."), true);
 check("6. customisation per man-day", n[5].startsWith("Customisation is billed at 16,000 rupees per man-day"), true);
 check("7. price lock", n[6], "The per-user price is fixed for 2 years from go-live. After that it may be revised by up to 10% once every 2 years.");
 check("8. only TDS may be deducted", n[7].startsWith("Only TDS"), true);
 check("9. term and early termination", n[8], "Minimum contract term is 36 months. Early termination carries a fee equal to 3 months of subscription.");
-check("a lower rate for added users is written in", orbisNotes({ minUsers: 10, rate: 3799, addedUserRate: 3500 })[2].includes("billed at 3,500 rupees"), true);
+check("a lower rate for added users is written in", orbisNotes({ minUsers: 10, rate: 3799, addedUserRate: 3500 })[2].includes("added at any time at 3,500 rupees"), true);
 check("billed annually; no add-ons quoted", [orbisNotes({ billingFrequency: "Annual" })[1].includes("billed annually in advance"), orbisNotes({ hasAddOns: false })[4].endsWith("at the list rates in force.")], [true, true]);
 const sn = orbisNotes({ minUsers: 10, rate: 3799, hosted: false });
 check("self-hosted: server and DSC charges, no storage allowance", [sn[3], sn[4].startsWith("Included WhatsApp messages apply")], ["The software runs on your servers. Server and DSC setup charges above apply, and Annual Licence Renewal is quoted separately.", true]);
 const inn = orbisNotes({ planCode: "OB03", minUsers: 10, rate: 68, billingFrequency: "Annual", hosted: true, international: true, currency: "USD", fx: 84 });
 check("outside India: US dollars, taxes extra", inn[0], "All prices are in US dollars and exclude taxes and government levies, which are charged as applicable.");
-check("outside India: added users and customisation in dollars", [inn[2].includes("billed at 68 US dollars per user per month"), inn[5].startsWith("Customisation is billed at 190 US dollars per man-day")], [true, true]);
+check("outside India: added users and customisation in dollars", [inn[2].includes("added at any time at 68 US dollars per user per month"), inn[5].startsWith("Customisation is billed at 190 US dollars per man-day")], [true, true]);
 check("outside India: no deductions", inn[7], "Payments are made in full in US dollars, without deduction of withholding tax or bank charges, which the customer bears.");
 check("outside India, self-hosted: server charge only", orbisNotes({ hosted: false, international: true, currency: "USD", fx: 84 })[3].startsWith("The software runs on your servers. The server setup charge above applies"), true);
 const nt = orbisNotesText({ minUsers: 10, rate: 3799 }).split("\n");
@@ -74,7 +77,7 @@ check("nothing to approve or correct", [clean.planCode, clean.international, cle
 check("reminder about what is not live yet", has(clean.info, /not live yet/), true);
 check("Essential: everything is live", run([line("OB01", 5), line("OB05", 5)]).info, ["Every feature of this plan is live."]);
 check("EDI plan", [run([line("OE01", 5), line("OE05", 5)]).info, run([line("OE01", 5), line("OE05", 5)]).warnings], [["EDI plan: India only."], []]);
-check("a quote without OrbisOne is left alone", run([{ productCode: "S04", name: "Customization", qty: 2, discountPct: 20 }]), { planCode: "", plan: null, international: false, approvals: [], warnings: [], info: [] });
+check("a quote without OrbisOne is left alone", run([{ productCode: "S04", name: "Customization", qty: 2, discountPct: 20 }]), { planCode: "", plan: null, international: false, approvals: [], warnings: [], suggestions: [], info: [] });
 
 console.log("\nChecks: what needs management approval");
 check("a discount on a row capped at 0 is named by the discount guardrail, not twice", run([line("OB03", 15, { discountPct: 5 }), line("OB07", 15)]).approvals, []);
@@ -82,10 +85,12 @@ check("any discount on a row with a saved allowance still needs approval", has(r
 check("billing-frequency discount", has(run([line("OB03", 15, { freqDiscountPct: 4 }), line("OB07", 15)]).approvals, /billing-frequency discount of 4%/), true);
 check("users added later below the quoted rate", [has(run([line("OB03", 15), line("OB07", 15)], { addedUserRate: 3500 }).approvals, /Users added later at 3,500 rupees, below the quoted 3,799/), run([line("OB03", 15), line("OB07", 15)], { addedUserRate: 3799 }).approvals], [true, []]);
 const pre = run([line("OB03", 15), line("OB07", 15)], { prepaymentApplicable: true, prepaymentDiscountPct: 5 });
-check("annual-payment discount, and a warning when billing is not annual", [has(pre.approvals, /Annual-payment discount of 5%/), has(texts(pre), /billing is not annual/)], [true, true]);
+check("annual-payment discount when billing is not annual: ignored, said as a reminder", [has(pre.approvals, /Annual-payment discount/), texts(pre), has(pre.info, /billing is not annual: it is ignored/)], [false, [], true]);
 check("annual-payment discount with annual billing: approval only", texts(run([line("OB03", 15), line("OB07", 15)], { prepaymentApplicable: true, prepaymentDiscountPct: 5, billingFrequency: "Annual" })), []);
-check("document reading is offered with Business and Enterprise only", [has(run([line("OB01", 5), line("OB05", 5), line("OB11", 0)]).approvals, /Reader Saathi AI Document Reading is not offered with OrbisOne Essential/), run([line("OB03", 15), line("OB07", 15), line("OB11", 0)]).approvals], [true, []]);
-check("extra cloud storage only when Hans hosts", has(run([line("OB03", 15), line("OB07", 15), line("OB12", 0), line("OB21", 1), line("OB22", 1)], { hosting: "Client" }).approvals, /Additional Cloud Storage is offered only when Hans Infomatic hosts/), true);
+const blocks = (r) => r.warnings.filter((w) => w.block);
+const notOffered = run([line("OB01", 5), line("OB05", 5), line("OB11", 0)]);
+check("document reading is offered with Business and Enterprise only: it must come off", [has(blocks(notOffered).map((w) => w.text), /Reader Saathi AI Document Reading is not offered with OrbisOne Essential/), blocks(notOffered)[0]?.fix, blocks(run([line("OB03", 15), line("OB07", 15), line("OB11", 0)]))], [true, { label: "Remove", ops: [{ op: "remove", code: "OB11" }] }, []]);
+check("extra cloud storage only when Hans hosts", has(blocks(run([line("OB03", 15), line("OB07", 15), line("OB12", 0), line("OB21", 1), line("OB22", 1)], { hosting: "Client" })).map((w) => w.text), /Additional Cloud Storage is offered only when Hans Infomatic hosts/), true);
 
 console.log("\nChecks: installation follows the plan");
 const noInst = run([line("OB03", 15)]);
@@ -113,9 +118,9 @@ const usd = { currency: "USD", country: "UAE", fx: 84, rate: 68 };
 const intl = run([line("OB03", 15), line("OB07", 15)], usd);
 check("Business in US dollars: nothing to approve or correct", [intl.international, intl.approvals, intl.warnings], [true, [], []]);
 check("reminders: the uplift, the rate of exchange and what is left off", [has(intl.info, /India rate plus 50%, billed in US dollars.*84\.00 rupees per dollar/), has(intl.info, /GST and the India customs features are left off/)], [true, true]);
-check("Essential is sold in India only", has(run([line("OB01", 5), line("OB05", 5)], usd).approvals, /OrbisOne Essential is sold in India only/), true);
+check("Essential is sold in India only: the quote cannot be saved", has(run([line("OB01", 5), line("OB05", 5)], usd).warnings.filter((w) => w.block).map((w) => w.text), /OrbisOne Essential is sold in India only/), true);
 check("a billing country outside India, still in rupees", [run([line("OB03", 15), line("OB07", 15)], { country: "UAE" }).international, has(texts(run([line("OB03", 15), line("OB07", 15)], { country: "UAE" })), /billed only in US dollars/)], [true, true]);
-check("India-only add-ons", has(run([line("OB03", 15), line("OB07", 15), line("OB13", 0)], usd).approvals, /is not available outside India/), true);
+check("India-only add-ons must come off", has(run([line("OB03", 15), line("OB07", 15), line("OB13", 0)], usd).warnings.filter((w) => w.block).map((w) => w.text), /is not available outside India/), true);
 check("self-hosted outside India: server setup only", run([line("OB03", 15), line("OB07", 15)], { ...usd, hosting: "Client" }).warnings[0].fix.ops, [{ op: "add", code: "OB21", qty: 1 }]);
 
 console.log("\nChecks: dates and wording");

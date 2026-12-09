@@ -19,7 +19,7 @@ check("services come after the catalogue products, unplaced rows last", [opts.at
 check("services keep a short name", opt("_services").name, "Services & add-ons");
 check("inactive rows are left out", quoteProductOptions([{ code: "Z", name: "Orbis One Zed", productId: "OrbisOne", active: false }], catalog), []);
 
-check("Orbis One: fixed recurring, variable and one-time sections, in that order", rowSections(opt("OrbisOne").rows).map((s) => [s.key, s.rows.length]), [["subscription", 5], ["transaction", 8], ["one_time", 6]]); // + customisation per man-day; + server and DSC setup (self-hosted)
+check("Orbis One: fixed recurring, variable and one-time sections, in that order", rowSections(opt("OrbisOne").rows).map((s) => [s.key, s.rows.length]), [["subscription", 4], ["transaction", 9], ["one_time", 6]]); // SEZ filing is a pay-per-use add-on (9 Dec rules); + customisation per man-day; + server and DSC setup (self-hosted)
 check("AMS IGM-EGM is usage only", rowSections(opt("AMSIGM").rows).map((s) => s.key), ["transaction"]);
 check("Orbis One is a hybrid product; AMS IGM-EGM transaction-based", [opt("OrbisOne").model.key, opt("AMSIGM").model.key], ["hybrid", "transaction"]);
 
