@@ -244,10 +244,10 @@ const SIG = "https://crm.example/hans-sign.png";
 const signed = quoteDocumentHtml(base, { ...opts, signatureUrl: SIG });
 const signText = text(signed.slice(signed.indexOf('<div class="sign">')));
 check("signed by the MD: signature, name, title, authorised signatory for the company",
-  [signed.includes(`src="${SIG}"`), signText.includes("Parvinder Singh Managing Director Authorised Signatory For HANS INFOMATIC PVT. LTD.")], [true, true]);
+  [signed.includes(`src="${SIG}"`), signText.includes("Mr. Parvinder Singh Managing Director Authorised Signatory For HANS INFOMATIC PVT. LTD.")], [true, true]);
 check("the sales contact stays in the quote details, not under the signature", [signText.includes("A Rep"), text(signed).includes("Prepared by A Rep")], [false, true]);
 const pendSigned = quoteDocumentHtml(pend, { ...opts, signatureUrl: SIG });
-check("a draft awaiting approval carries the MD's name but not the signature", [pendSigned.includes(`src="${SIG}"`), text(pendSigned).includes("Parvinder Singh Managing Director")], [false, true]);
+check("a draft awaiting approval carries the MD's name but not the signature", [pendSigned.includes(`src="${SIG}"`), text(pendSigned).includes("Mr. Parvinder Singh Managing Director")], [false, true]);
 check("no signature image when none is given", quoteDocumentHtml(base, opts).includes('class="sig"'), false);
 check("a signatory set in Masters replaces the default", text(quoteDocumentHtml(base, { ...opts, signatureUrl: SIG, config: { company: { signatoryName: "A Director", signatoryTitle: "Director" } } })).includes("A Director Director Authorised Signatory"), true);
 
