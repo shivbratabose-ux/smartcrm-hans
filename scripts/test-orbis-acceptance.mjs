@@ -65,7 +65,7 @@ function quoteFor(o) {
     quoteNo: "DEL/SQ/0051/2627", createdDate: "2026-12-09", hosting, currency, status: "Draft", approvalStatus: "Not Required",
     items: lines.map((l) => ({ productCode: l.productCode, name: l.name, pricingModel: l.pricingModel, billingClass: l.billingClass, unit: l.unit, qty: l.qty, months: l.months || 1, unitPriceResolved: l.unitPriceResolved, discountPct: l.discountPct, lineTotal: +l.lineTotal.toFixed(2) })),
     hans: {
-      party: { name: "Sample Freight", address: "1 Sample Road\nSample City", country, gstin: o.taxId || "" }, currency, international, billingFrequency: billing, overallDiscountPct: 0,
+      party: { name: o.partyName || "Sample Freight", address: "1 Sample Road\nSample City", country, gstin: o.taxId || "" }, currency, international, billingFrequency: billing, overallDiscountPct: 0,
       showDiscount: !!o.showDiscount, showGst: o.showGst !== false, prepaymentApplicable: prepaymentOn, prepaymentDiscountPct: o.annualDiscount || 0, customInstall: o.customInst ?? null,
       delivery: { goLiveDays: 25, trainingDays: 10, trainingCity: "Sample City" }, termsText,
     },
@@ -131,6 +131,11 @@ check("printed in US$, no GST, no rupee sign", [h.t.includes("Rate (US$)"), h.t.
 const j = quoteFor({ plan: "OB03", users: 15, india: false, hosting: "Client" });
 check("self-hosted: installation US$1,425, server US$595, no DSC, one-time US$2,020", [j.inst, j.line("OB21").lineTotal, !!j.line("OB22"), j.oneTime, j.blocks], [1425, 595, false, 2020, []]);
 check("printed: DSC not applicable outside India", [j.t.includes("DSC server licence: not applicable outside India"), j.t.includes("Total one-time charges US$2,020")], [true, true]);
+const iu = quoteFor({ plan: "OB04", users: 20, india: false, hosting: "Client" });
+check("an uneven minimum (US$1,905 for 20 users) prints as rate x users, not quantity 1", [iu.t.includes("1 Installation and training One time US$95.25 20 US$1,905"), iu.t.includes("One time US$1,905 1 US$1,905")], [true, false]);
+const dot = quoteFor({ plan: "OB03", users: 15, partyName: "Sample Freight Forwarders Pvt. Ltd." });
+check("a customer name ending in a full stop gets no second one", [dot.t.includes("Pvt. Ltd.."), dot.t.includes("for Sample Freight Forwarders Pvt. Ltd. It sets out"), dot.t.includes("working with Sample Freight Forwarders Pvt. Ltd. For any question")], [false, true, true]);
+check("a name without one still ends the sentence", [h.t.includes("for Sample Freight. It sets out"), h.t.includes("working with Sample Freight. For any question")], [true, true]);
 const k = quoteFor({ plan: "OB02", users: 5, india: false });
 check("another plan outside India is blocked", k.blocks.some((t) => /OrbisOne Professional is sold in India only/.test(t)), true);
 const ja = quoteFor({ plan: "OB03", users: 15, india: false, billing: "Annual" });
