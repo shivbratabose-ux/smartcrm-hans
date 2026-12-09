@@ -524,6 +524,8 @@ export default function QuotationMasters({ masters, setMasters: setMastersProp, 
             const nameOf = (id) => INIT_ORG.branches.find(b => b.id === id)?.name || id;
             const office = cur.quoteConfig.quoteNumberFormat !== "classic";
             const starts = cur.quoteConfig.quoteOfficeStart || {};
+            const shared = office && cur.quoteConfig.quoteNumberSeries === "shared";
+            const sharedStarts = cur.quoteConfig.quoteSharedStart || {};
             return (
               <div className="form-group" style={{ gridColumn: "1 / -1", border: "1px solid var(--border)", borderRadius: 8, padding: 10 }}>
                 <label>Quote numbers</label>
@@ -532,22 +534,37 @@ export default function QuotationMasters({ masters, setMasters: setMastersProp, 
                   <option value="classic">Company-wide — {cur.quoteConfig.quoteNumberPrefix}000001/{fy}</option>
                 </select>
                 {office && (
+                  <div style={{ display: "flex", gap: 10, alignItems: "center", marginTop: 8, flexWrap: "wrap" }}>
+                    <select value={shared ? "shared" : "office"} onChange={e => setConfig("quoteNumberSeries", e.target.value)} style={{ maxWidth: 420 }}>
+                      <option value="office">Each office has its own number series</option>
+                      <option value="shared">One number series for all offices</option>
+                    </select>
+                    {shared && (
+                      <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 500, textTransform: "none", letterSpacing: 0 }}>
+                        Continue from (FY {fy})
+                        <input style={{ ...numInput, width: 90 }} type="number" min={1} placeholder="1" title="The next quote number will be at least this. Set it above every number already issued this year, by any office."
+                          value={sharedStarts[fy] ?? ""} onChange={e => { const v = e.target.value; const nx = { ...sharedStarts }; if (v === "") delete nx[fy]; else nx[fy] = Number(v); setConfig("quoteSharedStart", nx); }} />
+                      </label>
+                    )}
+                  </div>
+                )}
+                {office && (
                   <table style={{ borderCollapse: "collapse", marginTop: 8, fontSize: 12 }}>
-                    <thead><tr>{["Branch", "Office code", `Continue from (FY ${fy})`].map(h => <th key={h} style={{ ...cell, fontSize: 10.5, textAlign: "left", color: "var(--text3)" }}>{h}</th>)}</tr></thead>
+                    <thead><tr>{["Branch", "Office code", ...(shared ? [] : [`Continue from (FY ${fy})`])].map(h => <th key={h} style={{ ...cell, fontSize: 10.5, textAlign: "left", color: "var(--text3)" }}>{h}</th>)}</tr></thead>
                     <tbody>
                       {branchIds.map(id => (
                         <tr key={id}>
                           <td style={cell}>{nameOf(id)}{(orgUsers || []).some(u => u.branchId === id) ? "" : <span style={{ color: "var(--text3)" }}> · no users</span>}</td>
                           <td style={cell}><input style={{ ...numInput, width: 70, textAlign: "left", textTransform: "uppercase" }} value={codes[id] || ""} maxLength={5}
                             onChange={e => setConfig("quoteOfficeCodes", { ...(cur.quoteConfig.quoteOfficeCodes || {}), [id]: e.target.value.toUpperCase().replace(/[^A-Z]/g, "") })} /></td>
-                          <td style={cell}><input style={{ ...numInput, width: 90 }} type="number" min={1} placeholder="1" title="The next quote number for this office will be at least this — use it to carry on from the old system"
-                            value={starts[`${codes[id]}:${fy}`] ?? ""} onChange={e => { const v = e.target.value; const k = `${codes[id]}:${fy}`; const nx = { ...starts }; if (v === "") delete nx[k]; else nx[k] = Number(v); setConfig("quoteOfficeStart", nx); }} /></td>
+                          {!shared && <td style={cell}><input style={{ ...numInput, width: 90 }} type="number" min={1} placeholder="1" title="The next quote number for this office will be at least this — use it to carry on from the old system"
+                            value={starts[`${codes[id]}:${fy}`] ?? ""} onChange={e => { const v = e.target.value; const k = `${codes[id]}:${fy}`; const nx = { ...starts }; if (v === "") delete nx[k]; else nx[k] = Number(v); setConfig("quoteOfficeStart", nx); }} /></td>}
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 )}
-                <div style={{ fontSize: 11, color: "var(--text3)", marginTop: 4 }}>A quote takes the office of the rep who creates it (Team &amp; Users → branch). Each office counts separately per financial year.</div>
+                <div style={{ fontSize: 11, color: "var(--text3)", marginTop: 4 }}>A quote takes the office of the rep who creates it (Team &amp; Users → branch). {shared ? "All offices share one number series per financial year: the office code only shows who issued the quote." : "Each office counts separately per financial year."}</div>
               </div>
             );
           })()}

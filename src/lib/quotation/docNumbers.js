@@ -21,6 +21,11 @@ const seqOf = (s, re) => { const m = typeof s === "string" && s.match(re); retur
 // office / SQ / 4-digit number / financial year 2026-27. Each office counts
 // separately per year. "Continue from" (Quotation Rules) lets numbering
 // carry on from the old system instead of restarting at 0001.
+// With quoteNumberSeries "shared" (OrbisOne quotation rules, 9 Dec 2026) all
+// offices draw from ONE series per financial year: the office code only says
+// who issued the quote. quoteSharedStart["26-27"] is where that series
+// continues from. Off by default: switching it on is a management decision,
+// because the shared series must start above every number already issued.
 export const OFFICE_CODES_DEFAULT = { br1: "BOM", br2: "DEL", br3: "CPT", br4: "BLR", br5: "DXB", br6: "CCU" };
 export const officeFormat = (config) => (config?.quoteNumberFormat || "office") === "office";
 export function officeOf(user, config = {}) {
@@ -34,6 +39,15 @@ export const formatOfficeQuoteNo = (office, seq, fy) => `${office}/SQ/${String(s
 /** Next quote number. Returns { quoteNo, provisional }. */
 export async function nextQuoteNo(allocate, config, knownQuotes = [], date = new Date(), { office } = {}) {
   const fy = fiscalYearSuffix(date);
+  if (officeFormat(config) && config?.quoteNumberSeries === "shared") {
+    const off = office || officeOf(null, config);
+    const floor = Number(config?.quoteSharedStart?.[fy]) || 1;
+    const n = await allocate(`quote:ALL:${fy}`, floor);
+    if (n) return { quoteNo: formatOfficeQuoteNo(off, n, fy), provisional: false };
+    const re = new RegExp(`^[A-Z]+/SQ/(\\d+)/${fyCompact(fy)}$`);
+    const max = knownQuotes.reduce((m, q) => Math.max(m, seqOf(q.quoteNo, re)), floor - 1);
+    return { quoteNo: formatOfficeQuoteNo(off, max + 1, fy), provisional: true };
+  }
   if (officeFormat(config)) {
     const off = office || officeOf(null, config);
     const floor = Number(config?.quoteOfficeStart?.[`${off}:${fy}`]) || 1;

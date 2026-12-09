@@ -37,6 +37,8 @@ export const QUOTE_CONFIG = {
   quoteNumberFormat: "office",   // "office" | "classic" (SQ/M000013/26-27)
   quoteDefaultOffice: "DEL",     // when the rep's branch has no office code
   quoteOfficeCodes: {},          // branchId → office code (defaults in docNumbers.js)
+  quoteNumberSeries: "office",   // "office": each office counts separately · "shared": one series for all offices
+  quoteSharedStart: {},          // "26-27" → the shared series continues from
   quoteOfficeStart: {},          // "DEL:26-27" → continue numbering from
   company: {},                   // letterhead / registration / bank (lib/quotation/company.js)
   prepaymentDiscountPctDefault: 5,
