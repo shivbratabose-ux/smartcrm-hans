@@ -237,8 +237,9 @@ export function quoteDocModel(quote, opts = {}) {
         const pct = offPct(listTotal, l.net);
         // A custom charge replaces the list charge and its discount: nothing is annotated.
         if (showDiscount && pct > 0.005 && h.customInstall == null) l.label += ` (list ${inr(listTotal)}, ${pct}% discount)`;
-        // A total that does not divide evenly by the users prints as one amount.
-        if (l.qty && Math.abs(l.shownRate - Math.round(l.shownRate)) > 0.004) { l.shownRate = l.net; l.shownQty = 1; }
+        // Rate per user × users (US$1,905 for 20 users prints as US$95.25 × 20). Only a
+        // custom charge that does not divide evenly by the users prints as one amount, quantity 1.
+        if (h.customInstall != null && l.qty && Math.abs(l.shownRate - Math.round(l.shownRate)) > 0.004) { l.shownRate = l.net; l.shownQty = 1; }
       } else if (kind === "server" || kind === "dsc") {
         l.label = P[kind];
       } else if (kind === "addon") {
@@ -453,6 +454,9 @@ function orbisPricesHtml(m, { inr, inrRate, sym }) {
 const kv = (rows) => `<table class="kv"><tbody>${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</tbody></table>`;
 
 /** The quotation as a complete HTML page. */
+/** A full stop to end a sentence, unless the text already ends with one ("… Pvt. Ltd."). */
+const endDot = (s) => (/\.\s*$/.test(String(s || "")) ? "" : ".");
+
 export function quoteDocumentHtml(quote, opts = {}) {
   const m = quoteDocModel(quote, opts);
   const c = m.company, t = m.totals;
@@ -573,7 +577,7 @@ export function quoteDocumentHtml(quote, opts = {}) {
     </div>
     <p style="margin-top:16px"><b>Subject: ${esc(m.subject)}</b></p>
     <p>Dear Sir / Madam,</p>
-    <p>Thank you for the time you gave us to understand your operation. Following our discussion, we are pleased to share this quotation for ${esc(m.planName)}${m.customer ? ` for ${esc(m.customer)}` : ""}. It sets out the plan, the prices, the implementation and the terms.</p>
+    <p>Thank you for the time you gave us to understand your operation. Following our discussion, we are pleased to share this quotation for ${esc(m.planName)}${m.customer ? ` for ${esc(m.customer)}` : ""}${endDot(m.customer || m.planName)} It sets out the plan, the prices, the implementation and the terms.</p>
 
     ${m.about.length ? H(`About ${m.brand}`) + m.about.map((p) => `<p>${esc(p)}</p>`).join("") : ""}
     ${m.plan.length ? H("Your plan") + kv(m.plan) : ""}
@@ -586,7 +590,7 @@ export function quoteDocumentHtml(quote, opts = {}) {
     ${H("Terms and conditions")}<ol class="n">${m.governing.text || m.governing.url ? `<li>Governing terms. ${esc(m.governing.text)}${m.governing.url ? ` Read them at <a href="${esc(m.governing.url)}">${esc(m.governing.url)}</a>.` : ""}</li>` : ""}${m.terms.map((t) => `<li>${esc(t)}</li>`).join("")}</ol>
 
     <div class="sign">
-      <p>We look forward to working with ${esc(m.customer || "you")}. For any question, or a demonstration on your own shipments, please contact us.</p>
+      <p>We look forward to working with ${esc(m.customer || "you")}${endDot(m.customer)} For any question, or a demonstration on your own shipments, please contact us.</p>
       <p>With warm regards,</p>
       <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:16px">
         <div>
