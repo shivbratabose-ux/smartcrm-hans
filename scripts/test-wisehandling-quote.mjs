@@ -57,6 +57,8 @@ check("the plan is the licence, not the hosting row", [b.includes("Plan WiseHand
 check("about: licence with AMC from year 2, hosting charged separately", [b.includes("perpetual enterprise licence of WiseHandling® for your own operations, with annual maintenance (AMC) from year 2"), b.includes("charged separately below")], [true, true]);
 check("the 20% AMC prints under the prices", [b.includes("Annual maintenance (AMC) from contract year 2"), b.includes("Per year, 20% of the licence fee")], [true, true]);
 check("support under warranty, then AMC; payment lists recurring charges and AMC", [b.includes("Support In year 1 under warranty"), b.includes("Recurring charges Billed monthly in advance"), b.includes("Annual maintenance (AMC) Billed annually in advance, from year 2.")], [true, true, true]);
+const c = docFor([["WH14", 1], ["WH11", 5]]);
+check("licence with change requests per man-day: no per-flight payment terms", [c.includes("Per-flight charges"), c.includes("Variable charges Invoiced monthly in arrears on actual use")], [false, true]);
 check("on the customer's servers: about says so", docFor([["WH14", 1]], { hosting: "Client" }).includes("runs on infrastructure that you host and manage"), true);
 
 console.log(`\n${pass} passed, ${fail} failed`);

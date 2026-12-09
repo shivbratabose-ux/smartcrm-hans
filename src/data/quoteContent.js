@@ -166,7 +166,7 @@ const WISECCS_MODELS = {
 // WiseHandling® Enterprise: ground handling operations, sold two ways (price rows
 // WH13–WH22): SaaS per flight (WH13), or a perpetual licence (WH14) with AMC from
 // year 2 and hosting, map licence and security audits charged separately (WH20–WH22).
-// Implementation and training are per station (WH15, WH16). `p` adds { hasLicence, hasUsage }.
+// Implementation and training are per station (WH15, WH16). `p` adds { hasLicence, hasUsage, hasPerFlight }.
 const WISEHANDLING_ABOUT = (p = {}) => [
   "WiseHandling® is Hans Infomatic's ground handling operations system for ground handling agents, airlines and airport operators. It brings flight operations and turnaround tasks, ground support equipment (GSE) and vehicles, manpower planning, and safety and quality into one web-based platform, with a mobile app for ground staff.",
   p.hasLicence
@@ -184,7 +184,8 @@ const WISEHANDLING_SECTIONS = {
   ],
   payment: (p) => [
     p.hasOneTime && ["One-time charges", p.milestoneText || p.paymentTerms || "50% with the purchase order, 50% on go-live."],
-    p.hasUsage && ["Per-flight charges", "Invoiced monthly in arrears on the flights handled in the month, payable within 30 days of the invoice."],
+    p.hasPerFlight && ["Per-flight charges", "Invoiced monthly in arrears on the flights handled in the month, payable within 30 days of the invoice."],
+    p.hasUsage && !p.hasPerFlight && ["Variable charges", "Invoiced monthly in arrears on actual use at the rates above, payable within 30 days of the invoice."],
     p.hasSubscription && ["Recurring charges", `Billed ${billedAdverb(p.billing)} in advance, starting from go-live.`],
     p.hasLicence && ["Annual maintenance (AMC)", "Billed annually in advance, from year 2."],
     ["How to pay", howToPay(p)],
