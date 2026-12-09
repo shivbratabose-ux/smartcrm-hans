@@ -417,6 +417,8 @@ const CSS = (m) => `
   .footnotes { margin-top: 22px; padding-top: 5px; border-top: 1px solid #CBD5E1; font-size: 7.8pt; color: #64748B; break-inside: avoid; }
   .footnotes p { margin: 3px 0; } .footnotes a, ol.n a { color: #1F2F6B; }
   .sign { margin-top: 14px; break-inside: avoid; }
+  .sign img.sig { display: block; height: 44px; margin: 6px 0 4px; }
+  .sign .sigfor { display: block; margin-top: 6px; color: #1F2F6B; }
 `;
 
 /** The price table of an OrbisOne quotation (m.orbis), with the add-on services under it. */
@@ -587,11 +589,10 @@ export function quoteDocumentHtml(quote, opts = {}) {
       <p>We look forward to working with ${esc(m.customer || "you")}. For any question, or a demonstration on your own shipments, please contact us.</p>
       <p>With warm regards,</p>
       <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:16px">
-        <div style="margin-top:26px">
-          <b>${esc(who.name || c.signatoryName)}</b><br>
-          ${esc([who.title, c.name].filter(Boolean).join(", "))}<br>
-          ${contactLine ? `<span style="color:#64748B">${esc(contactLine)}</span><br>` : ""}
-          <span style="color:#64748B;font-size:8.6pt">Authorised signatory, for ${esc(String(c.name).toUpperCase())}</span>
+        <div>
+          ${opts.signatureUrl && !m.pending ? `<img class="sig" src="${esc(opts.signatureUrl)}" alt="Signature of ${esc(c.signatoryName)}" onerror="this.style.display='none'">` : '<div style="height:44px"></div>'}
+          <b>${esc(c.signatoryName)}</b>${c.signatoryTitle ? `<br>${esc(c.signatoryTitle)}` : ""}<br>
+          <b class="sigfor">Authorised Signatory<br>For ${esc(String(c.name).toUpperCase())}</b>
         </div>
         ${qr ? `<div style="text-align:center;font-size:7.6pt;color:#64748B"><img src="${qr}" width="92" height="92" alt="" onerror="this.style.display='none'"><br>Scan to accept this quotation online<br><span style="word-break:break-all">${esc(opts.acceptUrl)}</span></div>` : ""}
       </div>

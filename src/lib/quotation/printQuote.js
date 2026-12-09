@@ -27,6 +27,7 @@ export function printHansQuote(quote, opts = {}) {
     ...opts,
     acceptUrl: pending ? "" : opts.acceptUrl,
     logoUrl: opts.logoUrl || (typeof window !== "undefined" ? `${window.location.origin}/hans-logo.png` : ""),
+    signatureUrl: opts.signatureUrl || (typeof window !== "undefined" ? `${window.location.origin}/hans-sign.png` : ""),
     extraPagesHtml: `${opts.extraPagesHtml || ""}${kyc}`,
   });
   const w = window.open("", "_blank", "width=900,height=1000");
