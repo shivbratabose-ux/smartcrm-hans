@@ -1113,7 +1113,7 @@ export default function HansQuoteBuilder({
                 <div style={{ marginTop: 10, border: `1px solid ${amc.breached ? "#FDE68A" : "var(--border)"}`, background: amc.breached ? "#FFFBEB" : "#fff", borderRadius: 8, padding: "8px 10px", fontSize: 11.5 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                     <b>AMC</b>
-                    <span style={{ color: "var(--text3)" }}>{[...new Set(amc.lines.map(l => (l.fixed != null ? `₹${Number(l.fixed).toLocaleString("en-IN")} per unit` : `${l.pct}% of licence`)))].join(" / ")} · from year {amc.terms.startYear} · {amc.terms.mixed ? "increase set per line" : describeEscalation(amc.terms)}</span>
+                    <span style={{ color: "var(--text3)" }}>{[...new Set(amc.lines.map(l => (l.fixed != null ? `₹${Number(l.fixed).toLocaleString("en-IN")} per ${l.unit || "unit"}` : `${l.pct}% of licence`)))].join(" / ")} · from year {amc.terms.startYear} · {amc.terms.mixed ? "increase set per line" : describeEscalation(amc.terms)}</span>
                     <button type="button" className="btn btn-xs btn-sec" style={{ marginLeft: "auto" }} onClick={() => setShowAmcEdit(s => !s)}>{showAmcEdit ? "Done" : "Change AMC terms"}</button>
                   </div>
                   <table style={{ width: "100%", borderCollapse: "collapse", marginTop: 6 }}>
@@ -1147,7 +1147,7 @@ export default function HansQuoteBuilder({
                         {amc.lines.map(l => (
                           <div key={l.productCode} style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>{l.name}: AMC
                             {l.fixedRule != null && amcOverrides.linePct?.[l.productCode] == null ? (
-                              <>₹<input type="number" min={0} step={500} placeholder={l.fixedRule} title="Move the AMC / ALR per unit per year up or down" value={amcOverrides.lineFixed?.[l.productCode] ?? ""} onChange={e => setLineKey("lineFixed", l.productCode, e.target.value)} style={{ ...inp, width: 76 }} /> per unit per year</>
+                              <>₹<input type="number" min={0} step={500} placeholder={l.fixedRule} title="Move the AMC per unit per year up or down" value={amcOverrides.lineFixed?.[l.productCode] ?? ""} onChange={e => setLineKey("lineFixed", l.productCode, e.target.value)} style={{ ...inp, width: 76 }} /> per {l.unit || "unit"} per year</>
                             ) : (
                               <><input type="number" min={0} max={100} placeholder={l.rulePct ?? ""} value={amcOverrides.linePct?.[l.productCode] ?? ""} onChange={e => setLine(l.productCode, e.target.value)} style={inp} />% per year</>
                             )}
