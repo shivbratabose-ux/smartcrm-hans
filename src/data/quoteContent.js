@@ -108,6 +108,61 @@ const WISECARGO_SECTIONS = {
   ],
 };
 
+// WiseCCS®: the cargo community system, in three models (price rows CC05–CC11):
+// TRS billed to the trade with a revenue share, hybrid, and SaaS without
+// infrastructure. Wording from the WiseCCS quote template (quoteTemplates.js),
+// the price rows and the WiseCCS® MSA & EULA (9 Dec 2026). `p` adds { hasTrade, hasHybrid }.
+const WISECCS_ABOUT = (p = {}) => [
+  "WiseCCS® is Hans Infomatic's web-based cargo community system: a neutral data exchange hub at the airport, through which airlines, ground handlers, customs brokers, freight forwarders and the terminal share cargo data and documents. It cuts manual work and speeds up cargo release.",
+  p.hosted === false
+    ? "This quotation is for WiseCCS® on infrastructure that you host and manage. Community users work from a modern browser."
+    : "WiseCCS® is hosted by Hans Infomatic: there is no server to buy, and community users work from a modern browser.",
+];
+const WISECCS_SECTIONS = {
+  implementation: (p) => [
+    ["Onboarding and go-live", `Within ${daysOr(p.goLiveDays, 25)} working days: community onboarding, integration testing with the stakeholders at the terminal, and user acceptance sign-off.`],
+    ["Training", `${daysOr(p.trainingDays, 8)} days at the terminal${p.city ? ` in ${p.city}` : ""}, covering the community portal, data exchange and analytics, for each stakeholder group, with training material.`],
+    ["Support", p.hasTrade
+      ? "24x7 support, included in the transaction-based model."
+      : p.hasSubscription && !p.hasHybrid
+        ? "L2/L3 application support and product maintenance, included in the subscription."
+        : STANDARD_SECTIONS.implementation(p)[3][1]],
+  ],
+  payment: (p) => [
+    p.hasOneTime && ["One-time charges", p.milestoneText || p.paymentTerms || "100% with the purchase order."],
+    p.hasTrade && ["Charges to the trade", "Collected by Hans Infomatic from each user's pre-deposit account; nothing is invoiced to you for them."],
+    p.hasTrade && ["Your revenue share", "Paid within 15 days of receipt of your invoice for each monthly statement."],
+    p.hasHybrid && ["Monthly fees", "Invoiced monthly: the fixed fee with the month's adjustment for the transactions processed, payable within 30 days of the invoice."],
+    p.hasSubscription && ["Subscription", `Billed ${billedAdverb(p.billing)} in advance, starting from go-live.`],
+    (p.hasOneTime || p.hasHybrid || p.hasSubscription) && ["How to pay", howToPay(p)],
+  ].filter(Boolean),
+  requirements: (p) => [
+    STANDARD_SECTIONS.requirements(p)[0],
+    STANDARD_SECTIONS.requirements(p)[1],
+    ["Interfaces", "For the interfaces quoted: access to your terminal systems, and your customs and message network registrations, as listed in Schedule C of the WiseCCS® MSA."],
+  ],
+};
+const WISECCS_FEATURES = [
+  "One neutral platform for airlines, ground handlers, customs brokers, freight forwarders and the terminal, with role-based access",
+  "Customs integration (ICEGATE in India): pre-arrival data, IGM filing and out-of-charge notifications",
+  "Customs broker and forwarder portal",
+  "Airline and ground handler interfaces",
+  "Type-B, XML, e-AWB and Cargo-IMP messaging, with conversion between formats",
+  "Shipment status updates to the community",
+  "Document digitisation",
+  "Bank guarantee management",
+  "Dwell time analytics by airline, forwarder, commodity and route",
+  "Cargo release dashboards and SLA alerts",
+  "Customs compliance reports and audit trails",
+  "Community-wide MIS, exportable to Excel and PDF",
+];
+const WISECCS_PURPOSE = "A cargo community system at your terminal: one neutral platform for data exchange among all cargo stakeholders.";
+const WISECCS_MODELS = {
+  trs: { purpose: WISECCS_PURPOSE, features: WISECCS_FEATURES, extra: [["Model", "Transaction-based revenue sharing: billed by Hans Infomatic to the trade, with a revenue share to you"], ["Included", "Hosting on Hans cloud, onboarding, on-site training and 24x7 support"]] },
+  hybrid: { purpose: WISECCS_PURPOSE, features: WISECCS_FEATURES, extra: [["Model", "Hybrid: a fixed monthly fee and a charge per transaction"], ["Included", "Hosting by Hans Infomatic and onboarding"]] },
+  saas: { purpose: WISECCS_PURPOSE, features: WISECCS_FEATURES, extra: [["Model", "Subscription without infrastructure: a fixed monthly fee per terminal"], ["Included", "Software licence, L2/L3 application support and product maintenance; you host and manage the infrastructure"]] },
+};
+
 // Keyed by price-row code: { purpose, extra: [[label, value]], features, featureNote }.
 // `features` replaces the list derived from the row's description.
 // OrbisOne and Orbis EDI plans are not listed here: their content comes from
@@ -195,5 +250,8 @@ const ORBIS_SECTIONS = {
   ],
 };
 for (const id of ["OrbisOne", "OrbisEDI"]) PRODUCT_CONTENT[id].sections = ORBIS_SECTIONS;
+// planName: the quotation's plan is the product, not one terminal's price row.
+PRODUCT_CONTENT.WiseCCS = { brand: "WiseCCS®", planName: "WiseCCS®", about: WISECCS_ABOUT, sections: WISECCS_SECTIONS };
+for (const [code, model] of [["CC05", "trs"], ["CC06", "trs"], ["CC07", "trs"], ["CC08", "hybrid"], ["CC09", "hybrid"], ["CC10", "saas"], ["CC11", "saas"]]) PLAN_CONTENT[code] = WISECCS_MODELS[model];
 // noDsc: no "DSC server licence: not applicable" row (WiseCargo does not sign ICEGATE filings).
 PRODUCT_CONTENT.WiseCargo = { brand: "WiseCargo®", about: WISECARGO_ABOUT, sections: WISECARGO_SECTIONS, noDsc: true };

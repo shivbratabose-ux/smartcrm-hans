@@ -186,7 +186,7 @@ export function quoteDocModel(quote, opts = {}) {
     const afterLine = num(l.lineTotal) / months;                     // per month for recurring
     const net = afterLine * (1 - overallPct / 100);                  // after overall discount too
     const unit = String(l.unit || row?.unit || "").trim();
-    const u = /^[A-Z/]{2,}$/.test(unit) ? unit : unit.toLowerCase();   // HBL, HAWB stay upper case
+    const u = /^[A-Z/ ]{2,}$/.test(unit) ? unit : unit.toLowerCase();   // HBL, HAWB, SB / BOE stay upper case
     // Policy discounts folded into the price (one-time licence, billing frequency):
     // shown only when the quote shows discounts, as a list price and a total %.
     const sold = l.soldAs?.mode === "one_time" ? l.soldAs : null;
@@ -283,7 +283,7 @@ export function quoteDocModel(quote, opts = {}) {
   const pContent = (product && PRODUCT_CONTENT[product.id]) || {};
   const brand = pContent.brand || product?.name || main?.name || "the software";
   // The quotation's subject: the product for transaction-model quotes (never a charge line).
-  const planName = orbisPlan ? orbisPlan.name : transactional ? product.name || product.id : (mainIsPlan ? main?.name : "") || product?.name || main?.name || "Software";
+  const planName = orbisPlan ? orbisPlan.name : pContent.planName ? pContent.planName : transactional ? product.name || product.id : (mainIsPlan ? main?.name : "") || product?.name || main?.name || "Software";
   const hosted = quote.hosting !== "Client";
   const validUntil = quote.expiryDate || addDays(quote.createdDate, num(cfg.quoteValidityDays) || 7);
   const customer = h.party?.name || quote.legalName || "";
@@ -300,12 +300,17 @@ export function quoteDocModel(quote, opts = {}) {
     const gb = /(\d+)\s*GB document storage/i.exec(d); if (gb) plan.push(["Included storage", hosted ? `${gb[1]} GB, shared by all users of your company` : "Not applicable: your data is stored on your own servers"]);
     const wa = /(\d+)\s*WhatsApp messages/i.exec(d); if (wa) plan.push(["WhatsApp messages included", `${wa[1]} messages a month, shared by all users of your company`]);
     if (!orbisPlan && quote.hosting && h.hostingAsked !== false) plan.push(["Hosting", HOSTING_LABEL[quote.hosting] || quote.hosting]);
+    // A row with a contract term of its own (WiseCCS: 84 or 60 months): the quote line's months, else the row's.
+    if (!orbisPlan && num(mainRow?.termMonths) > 0) {
+      const tm = num((quote.items || []).find((it) => it.productCode === main.code)?.months) || num(mainRow.termMonths);
+      plan.push(["Contract term", `${tm} months${tm % 12 === 0 ? ` (${tm / 12} year${tm === 12 ? "" : "s"})` : ""}`]);
+    }
   }
 
   const template = product ? getQuoteTemplate(product.id) : null;
   // What the rep set for this quote: go-live and training days, training location.
   const delivery = h.delivery || {};
-  const ctx = { productId: product?.id || "", international, currencyWord: currencyWord(currency), goLiveDays: delivery.goLiveDays, trainingDays: delivery.trainingDays, product: brand, customer, validUntil: longDate(validUntil), hosted, billing: h.billingFrequency, company: company.name, city: delivery.trainingCity || opts.city || "", paymentTerms: quote.paymentTerms || "", hasLicence: (quote.items || []).some((it) => it.pricingModel === "One-time Licence"), hasSubscription: subs.length > 0, hasOneTime: oneTime.length > 0,
+  const ctx = { productId: product?.id || "", international, currencyWord: currencyWord(currency), goLiveDays: delivery.goLiveDays, trainingDays: delivery.trainingDays, product: brand, customer, validUntil: longDate(validUntil), hosted, billing: h.billingFrequency, company: company.name, city: delivery.trainingCity || opts.city || "", paymentTerms: quote.paymentTerms || "", hasLicence: (quote.items || []).some((it) => it.pricingModel === "One-time Licence"), hasSubscription: subs.length > 0, hasOneTime: oneTime.length > 0, hasTrade: trade.length > 0, hasHybrid: usage.some((l) => l.fixedFee),
     // Structured milestones (name + % of the one-time total), with amounts.
     milestoneText: Array.isArray(h.milestones) && h.milestones.length && oneTime.length
       ? h.milestones.map((ms) => `${num(ms.pct)}% (${inr(sum(oneTime, "net") * num(ms.pct) / 100)}) ${String(ms.name || "").replace(/^./, (c) => c.toLowerCase())}`).join("; ") + "."
