@@ -82,6 +82,13 @@ export const BUILTIN_TERM_SETS = [
     tc: EANNEX_TC,
   },
   {
+    // WiseCargo® MSA & EULA (9 Dec 2026): Hans's MSA, written for an air cargo system, hosted or self-hosted.
+    id: "wisecargo", name: "WiseCargo", productIds: ["WiseCargo"], isDefault: false,
+    eulaTitle: "WiseCargo® Master Services Agreement & EULA", eulaMode: "link", eulaUrl: `${SMART_CRM_SITE}/legal/msa-eula-wisecargo.html`, eulaBody: "",
+    governing: "Use of {{product}} is governed by the Hans Infomatic WiseCargo® Master Services Agreement and End-User Licence Agreement (MSA & EULA). The accepted quotation serves as the Order Form under it.",
+    tc: DEFAULT_TC,
+  },
+  {
     id: "hans", name: "Hans products (iCAFFE and others)", productIds: ["iCAFFE"], isDefault: true,
     eulaTitle: "Hans Infomatic Master Services Agreement & EULA", eulaMode: "link", eulaUrl: `${SMART_CRM_SITE}/legal/msa-eula-icaffe.html`, eulaBody: "",
     governing: "Use of {{product}} is governed by the Hans Infomatic Master Services Agreement and End-User Licence Agreement (MSA & EULA). The accepted quotation serves as the Order Form under it.",

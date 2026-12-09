@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 // The governing-terms link follows the product and the billing structure
 // (decision 21 Nov 2026: documents supplied by the company, the CRM links them).
 // Run: node scripts/test-terms-links.mjs
@@ -46,6 +47,17 @@ const amsQuote = quote([
 const priceRows = [{ code: "AMS02", productId: "AMSOcean", name: "Ocean Consol Filing (SCMTR)" }, { code: "AMS10", productId: "AMSOcean", name: "One-time Registration" }];
 const m = quoteDocModel(amsQuote, { priceRows, catalog: [{ id: "AMSOcean", name: "AMS - Ocean Consol" }], termSets: sets, config: {} });
 check("the AMS quote (filing per HBL + registration) is pay per use and links to the AMS usage document", [m.billingStructure, m.governing.url], ["usage", "https://example.com/ams-usage-terms.pdf"]);
+
+console.log("\nWiseCargo MSA & EULA");
+const WC_MSA = "https://smartcrm-hans.vercel.app/legal/msa-eula-wisecargo.html";
+const wc = termSetFor("WiseCargo", resolveTermSets(null));
+check("WiseCargo quotes link to the WiseCargo MSA & EULA", [wc.id, eulaLinkOf(wc), wc.eulaTitle], ["wisecargo", WC_MSA, "WiseCargo® Master Services Agreement & EULA"]);
+check("a saved Hans set listing WiseCargo does not take it", termSetFor("WiseCargo", resolveTermSets({ quotation: { termSets: [{ id: "hans", productIds: ["iCAFFE", "WiseCargo"] }] } })).id, "wisecargo");
+const wcPage = readFileSync(new URL("../public/legal/msa-eula-wisecargo.html", import.meta.url), "utf8");
+const wcHeads = [...wcPage.matchAll(/<h2>(\d+)\./g)].map((x) => Number(x[1]));
+check("the page: version, clauses 1 to 20 in order, no iCAFFE wording", [wcPage.includes("Version WC 09-12-2026"), wcHeads.join(","), /iCAFFE/.test(wcPage)], [true, Array.from({ length: 20 }, (_, k) => k + 1).join(","), false]);
+check("cargo, DG and External Systems carve-outs are in it", [/does not take custody of/.test(wcPage), /IATA Dangerous Goods Regulations/.test(wcPage), /loss of, damage to or delay of any cargo/.test(wcPage)], [true, true, true]);
+check("no names of individuals or customers", /\bM[rs]s?\. |Toll/.test(wcPage), false);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
