@@ -34,6 +34,7 @@ import { amsNotesText, isAmsOnly } from "../lib/quotation/amsNotes";
 import { eannexNotesText, isEannexOnly } from "../lib/quotation/eannexNotes";
 import { wisecargoNotesText, isWiseCargoOnly } from "../lib/quotation/wisecargoNotes";
 import { wiseccsNotesText, isWiseCcsOnly } from "../lib/quotation/wiseccsNotes";
+import { wisehandlingNotesText, isWiseHandlingOnly } from "../lib/quotation/wisehandlingNotes";
 import { ORBIS_TERMS } from "../data/orbisQuote";
 import { computeAmc, amcRules, describeEscalation, amcTermText, LICENCE_MODEL } from "../lib/quotation/amc";
 import { saleTerms, frequencyOf, oneTimeAllowed, oneTimeTermsFor, oneTimeUnitPrice } from "../lib/quotation/saleTerms";
@@ -477,6 +478,11 @@ export default function HansQuoteBuilder({
   const wiseccsQuote = !orbisPlanLine && !amsQuote && !eannexQuote && !wisecargoQuote && isWiseCcsOnly(picked.map(l => productIdOfRow(catByCode[l.productCode], catalog)));
   const tradeLine = (l) => (catByCode[l.productCode]?.billTo || l.billTo) === "trade";
   const wiseccsNotes = wiseccsQuote ? wiseccsNotesText({ validDays: validFor || Number(config.quoteValidityDays) || 7, international, hasTrade: picked.some(tradeLine), hasInvoiced: picked.some(l => !tradeLine(l)), gstPct: Number(config.gstRatePct) || 18 }) : "";
+  // WiseHandling (SaaS per flight or perpetual licence): its own notes.
+  const wisehandlingQuote = !orbisPlanLine && !amsQuote && !eannexQuote && !wisecargoQuote && !wiseccsQuote && isWiseHandlingOnly(picked.map(l => productIdOfRow(catByCode[l.productCode], catalog)));
+  const wisehandlingNotes = wisehandlingQuote ? wisehandlingNotesText({ validDays: validFor || Number(config.quoteValidityDays) || 7, international,
+    perFlight: picked.some(l => /flight/i.test(catByCode[l.productCode]?.unit || "") && /^paas/i.test(catByCode[l.productCode]?.pricingModel || "")),
+    licence: picked.some(l => catByCode[l.productCode]?.pricingModel === "One-time Licence"), gstPct: Number(config.gstRatePct) || 18 }) : "";
   // Hosting is asked only for software the customer could host themselves;
   // consumption services and always-Hans-hosted products (AMS) skip it.
   const hostingNeeded = picked.length === 0 || needsHostingChoice(picked, config);
@@ -505,9 +511,9 @@ export default function HansQuoteBuilder({
   // OrbisOne notes for an OrbisOne plan, the AMS notes for AMS services, else the standard terms.
   useEffect(() => {
     if (termsTouched) return;
-    setTermsText(orbisNotes || amsNotes || eannexNotes || wisecargoNotes || wiseccsNotes || defaultTermsText);
+    setTermsText(orbisNotes || amsNotes || eannexNotes || wisecargoNotes || wiseccsNotes || wisehandlingNotes || defaultTermsText);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orbisNotes, amsNotes, eannexNotes, wisecargoNotes, wiseccsNotes, termsTouched]);
+  }, [orbisNotes, amsNotes, eannexNotes, wisecargoNotes, wiseccsNotes, wisehandlingNotes, termsTouched]);
   // OrbisOne is billed quarterly, half-yearly or annually in advance: a new quote never starts monthly.
   useEffect(() => {
     if (editQuote || !orbisPlanLine || ORBIS_TERMS.billingFrequencies.includes(billingFrequency)) return;
@@ -1062,7 +1068,7 @@ export default function HansQuoteBuilder({
 
               {/* Terms & conditions — templates + free text + standard-term chips */}
               <div style={{ marginTop: 12 }} onChangeCapture={() => setTermsTouched(true)} onClickCapture={(e) => { if (e.target.closest("button")) setTermsTouched(true); }}>
-                <div style={{ ...lbl, marginBottom: 6 }}>Terms &amp; conditions{(orbisPlanLine || amsQuote || eannexQuote || wisecargoQuote || wiseccsQuote) && !termsTouched ? <span style={{ fontWeight: 500, textTransform: "none", letterSpacing: 0 }}> · {orbisPlanLine ? "OrbisOne" : amsQuote ? "AMS®" : eannexQuote ? "E-Annex Ultra" : wisecargoQuote ? "WiseCargo®" : "WiseCCS®"} commercial notes, written from this quote</span> : null}</div>
+                <div style={{ ...lbl, marginBottom: 6 }}>Terms &amp; conditions{(orbisPlanLine || amsQuote || eannexQuote || wisecargoQuote || wiseccsQuote || wisehandlingQuote) && !termsTouched ? <span style={{ fontWeight: 500, textTransform: "none", letterSpacing: 0 }}> · {orbisPlanLine ? "OrbisOne" : amsQuote ? "AMS®" : eannexQuote ? "E-Annex Ultra" : wisecargoQuote ? "WiseCargo®" : wiseccsQuote ? "WiseCCS®" : "WiseHandling®"} commercial notes, written from this quote</span> : null}</div>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
                   {TC_TEMPLATES.map(t => (
                     <button key={t.id} type="button" className="btn btn-sec btn-xs" onClick={() => setTermsText(t.body)}>{t.name}</button>
@@ -1073,6 +1079,7 @@ export default function HansQuoteBuilder({
                   {eannexQuote && termsTouched && <button type="button" className="btn btn-sec btn-xs" title="Replace the text below with the standard E-Annex Ultra commercial notes for this quote" onClick={() => setTermsTouched(false)}>E-Annex notes</button>}
                   {wisecargoQuote && termsTouched && <button type="button" className="btn btn-sec btn-xs" title="Replace the text below with the standard WiseCargo® commercial notes for this quote" onClick={() => setTermsTouched(false)}>WiseCargo notes</button>}
                   {wiseccsQuote && termsTouched && <button type="button" className="btn btn-sec btn-xs" title="Replace the text below with the standard WiseCCS® commercial notes for this quote" onClick={() => setTermsTouched(false)}>WiseCCS notes</button>}
+                  {wisehandlingQuote && termsTouched && <button type="button" className="btn btn-sec btn-xs" title="Replace the text below with the standard WiseHandling® commercial notes for this quote" onClick={() => setTermsTouched(false)}>WiseHandling notes</button>}
                 </div>
                 <textarea rows={6} value={termsText} onChange={e => setTermsText(e.target.value)} placeholder="Pick a template above or type your own terms…" style={{ ...fieldStyle, resize: "vertical", fontFamily: "monospace", lineHeight: 1.5 }} />
                 <div style={{ ...lbl, margin: "8px 0 4px" }}>Standard terms (click to add)</div>
