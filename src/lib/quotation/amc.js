@@ -8,6 +8,10 @@
 //     ₹10,000 per branch) or its own %, else the default % in Quotation Rules.
 //   • Starts in contract year 2 (year 1 is covered by warranty).
 //   • Fixed for the first 2 AMC years, then +10% every 2 years.
+//   • A product may set its own yearly increase (GRI), e.g. E-Annex Ultra:
+//     ₹10,000 per branch, then +10% a year, which the rep may set anywhere
+//     from 10% to 15% without approval (amcEscalationPct … amcEscalationMaxPct,
+//     with amcFixedYears / amcEscalationEvery for when it applies).
 //
 // A rep may change the start year, the escalation or a line's rate on a
 // quote; any change from the rules sends the quote for approval.
@@ -62,6 +66,10 @@ export function computeAmc(lines = [], { config = {}, catalogue = [], overallDis
   const rowFixed = (code) => { const r = rowOf(code); return r && has(r.amcFixed) && n(r.amcFixed) > 0 ? n(r.amcFixed) : null; };
   // A product's own yearly increase (e.g. E-Annex ALR: 0 = flat). Blank = the company rule.
   const rowEsc = (code) => { const r = rowOf(code); return r && has(r.amcEscalationPct) ? n(r.amcEscalationPct) : null; };
+  // Its own band: up to this % is not a change (blank = only its own value).
+  const rowEscMax = (code) => { const r = rowOf(code); return r && has(r.amcEscalationMaxPct) ? n(r.amcEscalationMaxPct) : null; };
+  // When its own increase applies: AMC years fixed first, and years between increases (blank = the company rule).
+  const rowWhole = (code, k, min) => { const r = rowOf(code); return r && has(r[k]) ? Math.max(min, Math.round(n(r[k]))) : null; };
   const overall = Math.min(100, Math.max(0, n(overallDiscountPct)));
   const ov = overrides || {};
   const deviations = [];
@@ -88,23 +96,33 @@ export function computeAmc(lines = [], { config = {}, catalogue = [], overallDis
     const escDefault = ownEsc !== null ? ownEsc : terms.escalationPct;
     const escCustom = lineOv("lineEscalation", code);
     const escalationPct = escCustom !== null ? Math.max(-50, escCustom) : escDefault;
-    if (escCustom !== null && escCustom !== escDefault) deviations.push(`AMC increase on ${name}: ${escCustom}% instead of ${escDefault ? `${escDefault}%` : "flat"}`);
-    const lineTerms = { fixedYears: terms.fixedYears, escalationPct, escalationEvery: terms.escalationEvery };
+    const escMax = ownEsc !== null ? rowEscMax(code) : null;
+    const inBand = escMax !== null && escMax >= escDefault && escCustom !== null && escCustom >= escDefault && escCustom <= escMax;
+    if (escCustom !== null && escCustom !== escDefault && !inBand) {
+      deviations.push(`AMC increase on ${name}: ${escCustom}% instead of ${escMax !== null && escMax > escDefault ? `${escDefault}–${escMax}%` : escDefault ? `${escDefault}%` : "flat"}`);
+    }
+    const lineTerms = {
+      fixedYears: (ownEsc !== null ? rowWhole(code, "amcFixedYears", 0) : null) ?? terms.fixedYears,
+      escalationPct,
+      escalationEvery: (ownEsc !== null ? rowWhole(code, "amcEscalationEvery", 1) : null) ?? terms.escalationEvery,
+    };
     // List fee = units × list price before any discount; net = after line + overall discount.
     const listFee = has(l.grossPerPeriod) ? n(l.grossPerPeriod) : n(l.lineTotal) / Math.max(0.0001, 1 - n(l.discountPct) / 100);
     const base = rules.base === "list" ? listFee : n(l.lineTotal) * (1 - overall / 100);
     const units = Math.max(n(l.billedQty) || n(l.qty) || 1, 1);
-    const common = { productCode: code, name, base, escalationPct, ownEscalation: ownEsc !== null, terms: lineTerms };
+    const unit = String(rowOf(code)?.unit || l.unit || "").trim().toLowerCase();
+    const common = { productCode: code, name, unit: unit && unit !== "fixed" ? unit : "unit", base, escalationPct, ownEscalation: ownEsc !== null,
+      escalationMin: ownEsc !== null ? escDefault : null, escalationMax: escMax, terms: lineTerms };
     // A product priced with a fixed AMC (₹ per unit per year) keeps it, unless the
     // rep moves the ₹ amount up or down, or switches the line to a %.
     if (fixedRule !== null && custom === null) {
       const fixed = customFixed !== null ? Math.max(0, customFixed) : fixedRule;
-      if (customFixed !== null && fixed !== fixedRule) deviations.push(`AMC on ${name}: ${rupees(fixed)} per unit instead of ${rupees(fixedRule)}`);
+      if (customFixed !== null && fixed !== fixedRule) deviations.push(`AMC on ${name}: ${rupees(fixed)} per ${common.unit} instead of ${rupees(fixedRule)}`);
       const annual = fixed * units;
       return { ...common, pct: base > 0 ? +(annual / base * 100).toFixed(2) : 0, rulePct: null, fixed, fixedRule, units, annual };
     }
     const pct = custom ?? rulePct;
-    if (custom !== null && custom !== (fixedRule !== null ? null : rulePct)) deviations.push(`AMC on ${name}: ${custom}% instead of ${fixedRule !== null ? `${rupees(fixedRule)} per unit` : `${rulePct}%`}`);
+    if (custom !== null && custom !== (fixedRule !== null ? null : rulePct)) deviations.push(`AMC on ${name}: ${custom}% instead of ${fixedRule !== null ? `${rupees(fixedRule)} per ${common.unit}` : `${rulePct}%`}`);
     return { ...common, pct, rulePct, fixed: null, fixedRule, units, annual: base * pct / 100 };
   });
 
@@ -117,8 +135,9 @@ export function computeAmc(lines = [], { config = {}, catalogue = [], overallDis
     }
   }
   // When every line ends up with the same increase, the quote shows that one.
-  const escs = [...new Set(amcLines.map((l) => l.escalationPct))];
-  if (escs.length === 1) terms.escalationPct = escs[0];
+  const escs = [...new Set(amcLines.map((l) => JSON.stringify([l.terms.escalationPct ? l.terms.fixedYears : 0, l.terms.escalationPct, l.terms.escalationPct ? l.terms.escalationEvery : 0])))];
+  if (escs.length === 1 && amcLines[0].terms.escalationPct) Object.assign(terms, { fixedYears: amcLines[0].terms.fixedYears, escalationEvery: amcLines[0].terms.escalationEvery });
+  if (escs.length === 1) terms.escalationPct = amcLines[0].terms.escalationPct;
   terms.mixed = escs.length > 1;
 
   const annual = amcLines.reduce((s, l) => s + l.annual, 0);
@@ -147,19 +166,34 @@ export function describeEscalation({ fixedYears, escalationPct, escalationEvery 
   return `fixed ${fixedYears} yr${fixedYears === 1 ? "" : "s"}, then ${step} every ${escalationEvery === 1 ? "year" : `${escalationEvery} yrs`}`;
 }
 
+/**
+ * The yearly increase (GRI) as the quotation prints it, e.g. "+10% a year, from
+ * contract year 3" or "+10% every 2 years, from contract year 4".
+ * `t` = a line's or the quote's terms; startYear = the contract year AMC starts.
+ */
+export function griText(t = {}, startYear = 2) {
+  const pct = n(t.escalationPct);
+  if (!pct) return "none";
+  const step = pct > 0 ? `+${pct}%` : `−${Math.abs(pct)}%`;
+  const every = Math.max(1, Math.round(n(t.escalationEvery)) || 1);
+  return `${step} ${every === 1 ? "a year" : `every ${every} years`}, from contract year ${n(startYear) + Math.max(0, Math.round(n(t.fixedYears)))}`;
+}
+
 /** One line for the quote's terms, e.g. "AMC 20% of the licence fee p.a. from year 2; fixed 2 yrs, then +10% every 2 yrs." */
 export function amcTermText(amc, config = {}) {
   if (!amc?.applies) return "";
   const listBase = amcRules(config).base === "list";
   const ofWhat = listBase ? "of the listed licence fee (before any discount)" : "of the licence fee";
   const from = `from contract year ${amc.terms.startYear} (year 1 under warranty${amc.terms.startYear === 1 ? " — AMC billed from go-live" : ""})`;
-  const rateOf = (l) => (l.fixed !== null && l.fixed !== undefined ? `₹${Number(l.fixed).toLocaleString("en-IN")} per unit` : `${l.pct}%`);
+  const rateOf = (l) => (l.fixed !== null && l.fixed !== undefined ? `₹${Number(l.fixed).toLocaleString("en-IN")} per ${l.unit || "unit"}` : `${l.pct}%`);
+  const start = amc.terms.startYear;
+  const gri = (t) => (n(t.escalationPct) ? `yearly increase (GRI) ${griText(t, start)}` : "no yearly increase");
   if (amc.terms.mixed) {
-    // Lines increase differently (e.g. a flat E-Annex ALR beside a licence on the company rule).
-    const each = amc.lines.map((l) => `${l.name}: ${rateOf(l)}${l.fixed !== null && l.fixed !== undefined ? "" : ` ${ofWhat}`} per year, ${describeEscalation(l.terms)}`);
+    // Lines increase differently (e.g. E-Annex Ultra's own GRI beside a licence on the company rule).
+    const each = amc.lines.map((l) => `${l.name}: ${rateOf(l)}${l.fixed !== null && l.fixed !== undefined ? "" : ` ${ofWhat}`} per year, ${gri(l.terms)}`);
     return `AMC: ${each.join("; ")}; ${from}. Billed annually in advance.`;
   }
   const parts = [...new Set(amc.lines.map(rateOf))];
   const rate = parts.every((p) => p.endsWith("%")) ? `${parts.join(" / ")} ${ofWhat}` : parts.join(" / ");
-  return `AMC: ${rate} per year, ${from}; ${describeEscalation(amc.terms)}. Billed annually in advance.`;
+  return `AMC: ${rate} per year, ${from}; ${gri(amc.terms)}. Billed annually in advance.`;
 }

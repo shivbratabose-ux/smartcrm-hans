@@ -36,6 +36,7 @@ import { companyOf } from "./company.js";
 import { groupOf, SERVICES_GROUP } from "./productGroups.js";
 import { HOSTING_LABEL } from "./handover.js";
 import { PRODUCT_CONTENT, PLAN_CONTENT, STANDARD_SECTIONS, CONFIDENTIAL_NOTE } from "../../data/quoteContent.js";
+import { griText } from "./amc.js";
 import { resolveTermSets, termSetFor, eulaLinkOf, fillTerms, tcLines, pickBillingStructure } from "./termSets.js";
 import { slabTable, usageRuleText, poolVolumes, escalatedRates, hasUsageRules } from "./slabs.js";
 import { revenueShareOf, revenueShareText, shareMode } from "../billing/revenueShare.js";
@@ -303,7 +304,7 @@ export function quoteDocModel(quote, opts = {}) {
   const template = product ? getQuoteTemplate(product.id) : null;
   // What the rep set for this quote: go-live and training days, training location.
   const delivery = h.delivery || {};
-  const ctx = { productId: product?.id || "", international, currencyWord: currencyWord(currency), goLiveDays: delivery.goLiveDays, trainingDays: delivery.trainingDays, product: brand, customer, validUntil: longDate(validUntil), hosted, billing: h.billingFrequency, company: company.name, city: delivery.trainingCity || opts.city || "", paymentTerms: quote.paymentTerms || "", hasSubscription: subs.length > 0, hasOneTime: oneTime.length > 0,
+  const ctx = { productId: product?.id || "", international, currencyWord: currencyWord(currency), goLiveDays: delivery.goLiveDays, trainingDays: delivery.trainingDays, product: brand, customer, validUntil: longDate(validUntil), hosted, billing: h.billingFrequency, company: company.name, city: delivery.trainingCity || opts.city || "", paymentTerms: quote.paymentTerms || "", hasLicence: (quote.items || []).some((it) => it.pricingModel === "One-time Licence"), hasSubscription: subs.length > 0, hasOneTime: oneTime.length > 0,
     // Structured milestones (name + % of the one-time total), with amounts.
     milestoneText: Array.isArray(h.milestones) && h.milestones.length && oneTime.length
       ? h.milestones.map((ms) => `${num(ms.pct)}% (${inr(sum(oneTime, "net") * num(ms.pct) / 100)}) ${String(ms.name || "").replace(/^./, (c) => c.toLowerCase())}`).join("; ") + "."
@@ -529,7 +530,21 @@ export function quoteDocumentHtml(quote, opts = {}) {
     m.oneTime.length ? totRow("Total one-time charges", inr(t.oneTimeShown)) : "",
     D && t.overallOneTime > 0.5 ? totRow(`Less: discount ${m.overallPct}%`, "− " + inr(t.overallOneTime), "") + totRow("One-time charges after discount", inr(t.netOneTime)) : "",
   ].join("") : "";
-  const amcSec = () => m.amc ? secRow("Annual maintenance (AMC), billed annually in advance") + m.amc.schedule.map((y) => `<tr><td>${++n}</td><td colspan="${cols - 1}">AMC, contract year ${y.contractYear}</td><td class="r">${inr(y.amount)}</td></tr>`).join("") : "";
+  // AMC: what it is per year and its yearly increase (GRI), not a row per year.
+  const amcSec = () => {
+    if (!m.amc) return "";
+    const a = m.amc, start = a.terms?.startYear || 2;
+    const small = (txt) => `<tr><td></td><td colspan="${cols}" style="font-size:8.4pt;color:#475569;padding-top:0">${esc(txt)}</td></tr>`;
+    const rows = (a.lines || []).map((l) => {
+      const fixed = l.fixed !== null && l.fixed !== undefined;
+      const unit = l.unit || "unit";
+      return `<tr><td>${++n}</td><td>AMC: ${esc(l.name)}</td><td>${fixed ? `Per ${esc(unit)} per year` : `Per year, ${+Number(l.pct).toFixed(2)}% of the licence fee`}</td><td class="r">${fixed ? inr(l.fixed) : ""}</td>${D ? "<td></td>" : ""}<td class="r">${fixed ? esc(String(l.units)) : ""}</td><td class="r">${inr(l.annual)}</td></tr>`
+        + (a.terms?.mixed ? small(`Yearly increase (GRI): ${griText(l.terms, start)}.`) : "");
+    }).join("");
+    return secRow(`Annual maintenance (AMC) from contract year ${start}, billed annually in advance`) + rows
+      + ((a.lines || []).length > 1 ? totRow("AMC per year", inr(a.annual)) : "")
+      + (a.terms?.mixed ? "" : small(`Yearly increase (GRI): ${griText(a.terms, start)}.`));
+  };
 
   // Transaction-model quotes open with the one-time registration, then the charges that follow it.
   const sections = (TX ? [oneTimeSec, fixedRows, variableSec, tradeSec, amcSec] : [fixedRows, variableSec, tradeSec, oneTimeSec, amcSec]).map((f) => f()).join("");

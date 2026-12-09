@@ -31,6 +31,7 @@ import {
 } from "../lib/quotation/pricingEngine";
 import { orbisChecks, orbisNotesText, applyOrbisFix, isOrbisPlan, ORBIS_INSTALL_CODES } from "../lib/quotation/orbisRules";
 import { amsNotesText, isAmsOnly } from "../lib/quotation/amsNotes";
+import { eannexNotesText, isEannexOnly } from "../lib/quotation/eannexNotes";
 import { ORBIS_TERMS } from "../data/orbisQuote";
 import { computeAmc, amcRules, describeEscalation, amcTermText, LICENCE_MODEL } from "../lib/quotation/amc";
 import { saleTerms, frequencyOf, oneTimeAllowed, oneTimeTermsFor, oneTimeUnitPrice } from "../lib/quotation/saleTerms";
@@ -464,6 +465,9 @@ export default function HansQuoteBuilder({
   // AMS filing services only: notes that follow the AMS MSA, not the software ones (prepayment, AMC, SLAs).
   const amsQuote = !orbisPlanLine && isAmsOnly(picked.map(l => productIdOfRow(catByCode[l.productCode], catalog)));
   const amsNotes = amsQuote ? amsNotesText({ validDays: validFor || Number(config.quoteValidityDays) || 7, hasOneTime: picked.some(l => l.billingClass === "one_time") }) : "";
+  // E-Annex Ultra only: a licence per location with AMC, so no recurring-fee or prepayment notes.
+  const eannexQuote = !orbisPlanLine && !amsQuote && isEannexOnly(picked.map(l => productIdOfRow(catByCode[l.productCode], catalog)));
+  const eannexNotes = eannexQuote ? eannexNotesText({ validDays: validFor || Number(config.quoteValidityDays) || 7, hasLicence: picked.some(l => l.pricingModel === LICENCE_MODEL) }) : "";
   // Hosting is asked only for software the customer could host themselves;
   // consumption services and always-Hans-hosted products (AMS) skip it.
   const hostingNeeded = picked.length === 0 || needsHostingChoice(picked, config);
@@ -492,9 +496,9 @@ export default function HansQuoteBuilder({
   // OrbisOne notes for an OrbisOne plan, the AMS notes for AMS services, else the standard terms.
   useEffect(() => {
     if (termsTouched) return;
-    setTermsText(orbisNotes || amsNotes || defaultTermsText);
+    setTermsText(orbisNotes || amsNotes || eannexNotes || defaultTermsText);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orbisNotes, amsNotes, termsTouched]);
+  }, [orbisNotes, amsNotes, eannexNotes, termsTouched]);
   // OrbisOne is billed quarterly, half-yearly or annually in advance: a new quote never starts monthly.
   useEffect(() => {
     if (editQuote || !orbisPlanLine || ORBIS_TERMS.billingFrequencies.includes(billingFrequency)) return;
@@ -1049,7 +1053,7 @@ export default function HansQuoteBuilder({
 
               {/* Terms & conditions — templates + free text + standard-term chips */}
               <div style={{ marginTop: 12 }} onChangeCapture={() => setTermsTouched(true)} onClickCapture={(e) => { if (e.target.closest("button")) setTermsTouched(true); }}>
-                <div style={{ ...lbl, marginBottom: 6 }}>Terms &amp; conditions{(orbisPlanLine || amsQuote) && !termsTouched ? <span style={{ fontWeight: 500, textTransform: "none", letterSpacing: 0 }}> · {orbisPlanLine ? "OrbisOne" : "AMS®"} commercial notes, written from this quote</span> : null}</div>
+                <div style={{ ...lbl, marginBottom: 6 }}>Terms &amp; conditions{(orbisPlanLine || amsQuote || eannexQuote) && !termsTouched ? <span style={{ fontWeight: 500, textTransform: "none", letterSpacing: 0 }}> · {orbisPlanLine ? "OrbisOne" : amsQuote ? "AMS®" : "E-Annex Ultra"} commercial notes, written from this quote</span> : null}</div>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
                   {TC_TEMPLATES.map(t => (
                     <button key={t.id} type="button" className="btn btn-sec btn-xs" onClick={() => setTermsText(t.body)}>{t.name}</button>
@@ -1057,6 +1061,7 @@ export default function HansQuoteBuilder({
                   <button type="button" className="btn btn-sec btn-xs" style={{ color: "#DC2626" }} onClick={() => setTermsText("")}>Clear</button>
                   {orbisPlanLine && termsTouched && <button type="button" className="btn btn-sec btn-xs" title="Replace the text below with the standard OrbisOne commercial notes for this quote" onClick={() => setTermsTouched(false)}>OrbisOne notes</button>}
                   {amsQuote && termsTouched && <button type="button" className="btn btn-sec btn-xs" title="Replace the text below with the standard AMS® commercial notes for this quote" onClick={() => setTermsTouched(false)}>AMS® notes</button>}
+                  {eannexQuote && termsTouched && <button type="button" className="btn btn-sec btn-xs" title="Replace the text below with the standard E-Annex Ultra commercial notes for this quote" onClick={() => setTermsTouched(false)}>E-Annex notes</button>}
                 </div>
                 <textarea rows={6} value={termsText} onChange={e => setTermsText(e.target.value)} placeholder="Pick a template above or type your own terms…" style={{ ...fieldStyle, resize: "vertical", fontFamily: "monospace", lineHeight: 1.5 }} />
                 <div style={{ ...lbl, margin: "8px 0 4px" }}>Standard terms (click to add)</div>
@@ -1108,7 +1113,7 @@ export default function HansQuoteBuilder({
                 <div style={{ marginTop: 10, border: `1px solid ${amc.breached ? "#FDE68A" : "var(--border)"}`, background: amc.breached ? "#FFFBEB" : "#fff", borderRadius: 8, padding: "8px 10px", fontSize: 11.5 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                     <b>AMC</b>
-                    <span style={{ color: "var(--text3)" }}>{[...new Set(amc.lines.map(l => (l.fixed != null ? `₹${Number(l.fixed).toLocaleString("en-IN")} per unit` : `${l.pct}% of licence`)))].join(" / ")} · from year {amc.terms.startYear} · {amc.terms.mixed ? "increase set per line" : describeEscalation(amc.terms)}</span>
+                    <span style={{ color: "var(--text3)" }}>{[...new Set(amc.lines.map(l => (l.fixed != null ? `₹${Number(l.fixed).toLocaleString("en-IN")} per ${l.unit || "unit"}` : `${l.pct}% of licence`)))].join(" / ")} · from year {amc.terms.startYear} · {amc.terms.mixed ? "increase set per line" : describeEscalation(amc.terms)}</span>
                     <button type="button" className="btn btn-xs btn-sec" style={{ marginLeft: "auto" }} onClick={() => setShowAmcEdit(s => !s)}>{showAmcEdit ? "Done" : "Change AMC terms"}</button>
                   </div>
                   <table style={{ width: "100%", borderCollapse: "collapse", marginTop: 6 }}>
@@ -1127,7 +1132,7 @@ export default function HansQuoteBuilder({
                     const inp = { width: 54, padding: "3px 5px", border: "1px solid var(--border)", borderRadius: 5, fontSize: 11.5 };
                     return (
                       <div style={{ marginTop: 8, paddingTop: 8, borderTop: "1px dashed var(--border)", display: "flex", flexDirection: "column", gap: 6 }}>
-                        <div style={{ color: "#92400E" }}>Changing any of these sends the quote for approval. Leave a box empty to use the company rule.</div>
+                        <div style={{ color: "#92400E" }}>Changing any of these sends the quote for approval, except a yearly increase (GRI) inside a product's own band. Leave a box empty to use the company rule.</div>
                         <label style={{ display: "flex", alignItems: "center", gap: 6 }}>Starts in contract year
                           <select value={amcOverrides.startYear ?? ""} onChange={e => set("startYear", e.target.value)} style={{ ...inp, width: 150 }}>
                             <option value="">{rules.startYear} (rule)</option>
@@ -1142,12 +1147,12 @@ export default function HansQuoteBuilder({
                         {amc.lines.map(l => (
                           <div key={l.productCode} style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>{l.name}: AMC
                             {l.fixedRule != null && amcOverrides.linePct?.[l.productCode] == null ? (
-                              <>₹<input type="number" min={0} step={500} placeholder={l.fixedRule} title="Move the AMC / ALR per unit per year up or down" value={amcOverrides.lineFixed?.[l.productCode] ?? ""} onChange={e => setLineKey("lineFixed", l.productCode, e.target.value)} style={{ ...inp, width: 76 }} /> per unit per year</>
+                              <>₹<input type="number" min={0} step={500} placeholder={l.fixedRule} title="Move the AMC per unit per year up or down" value={amcOverrides.lineFixed?.[l.productCode] ?? ""} onChange={e => setLineKey("lineFixed", l.productCode, e.target.value)} style={{ ...inp, width: 76 }} /> per {l.unit || "unit"} per year</>
                             ) : (
                               <><input type="number" min={0} max={100} placeholder={l.rulePct ?? ""} value={amcOverrides.linePct?.[l.productCode] ?? ""} onChange={e => setLine(l.productCode, e.target.value)} style={inp} />% per year</>
                             )}
                             · increase
-                            <input type="number" min={-50} max={100} placeholder={l.ownEscalation ? (l.escalationPct || 0) : (amcOverrides.escalationPct ?? rules.escalationPct)} title={l.ownEscalation ? "This product has its own increase (0 = flat). Change it for this quote only." : "Leave empty to follow the increase above"} value={amcOverrides.lineEscalation?.[l.productCode] ?? ""} onChange={e => setLineKey("lineEscalation", l.productCode, e.target.value)} style={inp} />% per step{l.ownEscalation && !l.escalationPct && amcOverrides.lineEscalation?.[l.productCode] == null ? <span style={{ color: "var(--text3)" }}>(flat)</span> : null}
+                            <input type="number" min={-50} max={100} placeholder={l.ownEscalation ? (l.escalationPct || 0) : (amcOverrides.escalationPct ?? rules.escalationPct)} title={l.ownEscalation ? "This product has its own increase (0 = flat). Change it for this quote only." : "Leave empty to follow the increase above"} value={amcOverrides.lineEscalation?.[l.productCode] ?? ""} onChange={e => setLineKey("lineEscalation", l.productCode, e.target.value)} style={inp} />% {l.terms?.escalationEvery === 1 ? "a year" : "per step"}{l.escalationMax != null && l.escalationMax > (l.escalationMin ?? 0) ? <span style={{ color: "var(--text3)" }}>({l.escalationMin}–{l.escalationMax}% without approval)</span> : null}{l.ownEscalation && !l.escalationPct && amcOverrides.lineEscalation?.[l.productCode] == null ? <span style={{ color: "var(--text3)" }}>(flat)</span> : null}
                           </div>
                         ))}
                         {Object.keys(amcOverrides).length > 0 && <button type="button" className="btn btn-xs btn-sec" style={{ alignSelf: "flex-start" }} onClick={() => setAmcOverrides({})}>Back to the company rules</button>}

@@ -128,7 +128,7 @@ export const HANS_CATALOGUE = [
   { code: "AMS09", name: "FWB & FHL Filing", module: "AMS - IGM-EGM Filing", description: "AMS® FWB and FHL message filing, per message", pricingModel: "Per-transaction", unit: "Message", listPrice: 10, rateSource: "Flat", minMonthFloor: null, productId: "AMSIGM", notes: "Each FWB / FHL", active: true },
   { code: "AMS10", name: "CTM Filing", module: "AMS - IGM-EGM Filing", description: "e-filing of the Cargo Transfer Manifest (CTM), per filing", pricingModel: "Per-transaction", unit: "Filing", listPrice: 150, rateSource: "Flat", minMonthFloor: null, productId: "AMSIGM", notes: "Per CTM", active: true },
   { code: "AMS11", name: "TP Filing", module: "AMS - IGM-EGM Filing", description: "e-filing of the Transshipment Permit (TP), per filing", pricingModel: "Per-transaction", unit: "Filing", listPrice: 150, rateSource: "Flat", minMonthFloor: null, productId: "AMSIGM", notes: "Per TP", active: true },
-  { code: "P18", name: "E-Annex Ultra", module: "ICEGATE Customs Filing", description: "E-Annex Ultra licence per location / branch, up to 1+4 users — Export & Import documentation", pricingModel: "One-time Licence", unit: "Branch", listPrice: 55000, rateSource: "Flat", minMonthFloor: null, amcFixed: 10000, amcEscalationPct: 0, productId: "EANNEX", notes: "Multi-location 100% extra · ALR ₹10,000 per branch per year after 365 days", active: true },
+  { code: "P18", name: "E-Annex Ultra", module: "ICEGATE Customs Filing", description: "E-Annex Ultra licence per location / branch, up to 1+4 users — Export & Import documentation", pricingModel: "One-time Licence", unit: "Branch", listPrice: 55000, rateSource: "Flat", minMonthFloor: null, amcFixed: 10000, amcEscalationPct: 10, amcEscalationMaxPct: 15, amcFixedYears: 1, amcEscalationEvery: 1, productId: "EANNEX", notes: "Multi-location 100% extra · AMC ₹10,000 per branch per year from contract year 2 (after 365 days); GRI 10% a year, 10–15% without approval", active: true },
   { code: "EA02", name: "E-Annex Ultra — CHA Licence Modification & Update", module: "ICEGATE Customs Filing", description: "Modification and update of the CHA licence on an existing E-Annex Ultra installation", pricingModel: "Implementation", unit: "Fixed", listPrice: 20000, rateSource: "Flat", minMonthFloor: null, productId: "EANNEX", notes: "One-time (as quoted DEL/SQ/0005/2627)", active: true },
   // E-Annex Ultra standard add-on rates (rate list, Nov 2026). One-time services
   // are "Implementation" so no AMC / ALR is added on top of them.
@@ -370,3 +370,16 @@ export const QUOTE_TERMS = [
   { key: "Confidentiality", text: "All information shared is confidential to Hans Infomatic Pvt. Ltd." },
   { key: "Exclusions", text: "Third-party licences, hardware, travel and infrastructure are excluded unless stated." },
 ];
+
+// Built-in values that have since changed: a saved row that still holds the old
+// value takes the new one (an admin's own value is kept). 9 Dec 2026: E-Annex
+// Ultra AMC moves from flat to GRI 10% a year (10–15% without approval).
+export const CATALOGUE_SUPERSEDED = {
+  P18: { amcEscalationPct: 0, notes: "Multi-location 100% extra · ALR ₹10,000 per branch per year after 365 days" },
+};
+
+/** True when a saved price-row value is a built-in value that has since changed. */
+export const isSupersededValue = (code, field, value) => {
+  const old = CATALOGUE_SUPERSEDED[code];
+  return !!old && field in old && old[field] === value;
+};
