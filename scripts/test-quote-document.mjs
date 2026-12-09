@@ -183,6 +183,11 @@ const mixed = { ...ams, items: [...ams.items, { productCode: "OE02", name: "Orbi
 check("a SaaS product on the same quote keeps the SaaS layout", quoteDocModel(mixed, { ...amsOpts, priceRows: [...amsRows, ...HANS_CATALOGUE.filter((r) => r.code === "OE02")] }).transactional, false);
 check("fixed recurring first, total and ₹ GST per month kept, one-time last", [saasT.indexOf("A Fixed recurring charges") >= 0, saasT.includes("Total fixed recurring charges per month"), saasT.includes("GST on fixed recurring charges, per month ₹"), saasT.indexOf("Fixed recurring charges") < saasT.indexOf("One-time charges")], [true, true, true, true]);
 check("OrbisOne: one-time charges first, then the subscription; no GST rows on quarterly billing", [t.indexOf("A One-time charges") >= 0, t.indexOf("A One-time charges") < t.indexOf("B Subscription"), /GST (at|on|estimate)/.test(t), t.includes("Fixed recurring charges")], [true, true, false, false]);
+// The OrbisOne layout stays on OrbisOne quotations: other products keep "(self-hosted)" and "$".
+const otherSelf = text(quoteDocumentHtml(notOrbis({ ...base, hosting: "Client" }), opts));
+check("other products: self-hosted is still said on the product line", otherSelf.includes("(self-hosted)"), true);
+const otherUsd = quoteDocumentHtml(notOrbis({ ...base, currency: "USD", hans: { ...base.hans, currency: "USD", party: { ...base.hans.party, country: "UAE" } } }), opts);
+check("other products: US dollars keep the $ sign", [otherUsd.includes("Rate ($)"), otherUsd.includes("US$")], [true, false]);
 
 // ── OrbisOne Quote Builder v2 (7 Dec 2026) ──────────────────────────────
 console.log("\nOrbisOne quotation: plan content from the feature matrix");

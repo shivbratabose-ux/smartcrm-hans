@@ -12,7 +12,8 @@
 //   • No "minimum monthly billing" or "quarterly invoice" rows (struck out on
 //     the approved sample). An OrbisOne quotation billed annually in advance
 //     shows the first-year value (OrbisOne Quote Builder v2, 9 Dec 2026).
-//   • OrbisOne and Orbis EDI quotations follow that workbook: one-time charges
+//   • OrbisOne and Orbis EDI quotations follow that workbook (other products keep
+//     their layout, "$" and "(self-hosted)"): one-time charges
 //     first, then the subscription; no Discount column (a shown discount is
 //     written beside the item); add-on services in their own table; the plan
 //     minimum is never printed. Wording in data/orbisQuote.js (ORBIS_PRICE_TEXT).
@@ -44,12 +45,14 @@ import { BILLING_PROFILES } from "../../data/billingMasters.js";
 
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
-const SYMBOLS = { INR: "₹", USD: "US$", EUR: "€", GBP: "£" };
-/** "₹", "US$", or the code and a space for a currency without a symbol here. */
-export const currencySymbol = (cur) => SYMBOLS[String(cur || "INR").toUpperCase()] || `${String(cur).toUpperCase()} `;
+const SYMBOLS = { INR: "₹", USD: "$", EUR: "€", GBP: "£" };
+// An OrbisOne quotation writes US dollars as "US$" (OrbisOne quote rules, 9 Dec 2026).
+const ORBIS_SYMBOLS = { USD: "US$" };
+/** "₹", "$" ("US$" on an OrbisOne quotation), or the code and a space for a currency without a symbol here. */
+export const currencySymbol = (cur, { orbis = false } = {}) => (orbis && ORBIS_SYMBOLS[String(cur || "").toUpperCase()]) || SYMBOLS[String(cur || "INR").toUpperCase()] || `${String(cur).toUpperCase()} `;
 /** Formatters for a currency: inr = whole amounts, inrRate = unit rates (see below). */
-const moneyFor = (cur = "INR") => {
-  const sym = currencySymbol(cur), loc = String(cur || "INR").toUpperCase() === "INR" ? "en-IN" : "en-US";
+const moneyFor = (cur = "INR", opts = {}) => {
+  const sym = currencySymbol(cur, opts), loc = String(cur || "INR").toUpperCase() === "INR" ? "en-IN" : "en-US";
   return {
     inr: (n) => sym + Math.round(num(n)).toLocaleString(loc),
     inrRate: (n) => { const v = Math.round(num(n) * 100 + 1e-6) / 100; return sym + v.toLocaleString(loc, { minimumFractionDigits: Number.isInteger(v) ? 0 : 2, maximumFractionDigits: 2 }); },
@@ -166,10 +169,10 @@ export function quoteDocModel(quote, opts = {}) {
   // The quote's currency, and whether the customer is outside India (no GST).
   const currency = String(h.currency || quote.currency || "INR").toUpperCase();
   const international = h.international != null ? !!h.international : isInternationalQuote({ currency, country: h.party?.country });
-  const { inr, inrRate } = moneyFor(currency);
   // An OrbisOne / Orbis EDI quotation: the quote carries one of their plans.
   const orbisCode = orbisPlanCode(quote.items || []);
   const orbisPlan = orbisCode ? orbisPlanContent(orbisCode, { international }) : null;
+  const { inr, inrRate } = moneyFor(currency, { orbis: !!orbisPlan });
 
   const lines = (quote.items || []).filter((l) => l && (l.productCode || l.name)).map((l) => {
     const row = rowOf(l.productCode);
@@ -451,8 +454,8 @@ const kv = (rows) => `<table class="kv"><tbody>${rows.map(([k, v]) => `<tr><td>$
 export function quoteDocumentHtml(quote, opts = {}) {
   const m = quoteDocModel(quote, opts);
   const c = m.company, t = m.totals;
-  const { inr, inrRate } = moneyFor(m.currency);
-  const sym = currencySymbol(m.currency).trim();
+  const { inr, inrRate } = moneyFor(m.currency, { orbis: !!m.orbis });
+  const sym = currencySymbol(m.currency, { orbis: !!m.orbis }).trim();
   let sec = 0; const H = (title) => `<h2>${++sec}. ${esc(title)}</h2>`;
   const D = m.showDiscount;
   const cols = D ? 6 : 5;
@@ -560,7 +563,7 @@ export function quoteDocumentHtml(quote, opts = {}) {
         <tr><td>Quotation no.</td><td>${esc(quote.quoteNo || "")}</td></tr>
         <tr><td>Date</td><td>${esc(fmtDate(quote.createdDate))}</td></tr>
         ${m.validUntil ? `<tr><td>Valid until</td><td>${esc(fmtDate(m.validUntil))}</td></tr>` : ""}
-        <tr><td>Product</td><td>${esc(m.planName)}${!m.transactional && m.hosted && m.subs.length ? " (web-based SaaS)" : ""}</td></tr>
+        <tr><td>Product</td><td>${esc(m.planName)}${!m.transactional && m.subs.length ? (m.hosted ? " (web-based SaaS)" : m.orbis ? "" : " (self-hosted)") : ""}</td></tr>
         ${who.name ? `<tr><td>Prepared by</td><td>${esc(who.name)}</td></tr>` : ""}
         ${contactLine ? `<tr><td>Contact</td><td>${esc(contactLine)}</td></tr>` : ""}
         ${m.pending ? '<tr><td>Status</td><td class="pend">Draft, subject to approval <sup>*</sup></td></tr>' : ""}
