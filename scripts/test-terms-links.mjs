@@ -57,7 +57,18 @@ const wcPage = readFileSync(new URL("../public/legal/msa-eula-wisecargo.html", i
 const wcHeads = [...wcPage.matchAll(/<h2>(\d+)\./g)].map((x) => Number(x[1]));
 check("the page: version, clauses 1 to 20 in order, no iCAFFE wording", [wcPage.includes("Version WC 09-12-2026"), wcHeads.join(","), /iCAFFE/.test(wcPage)], [true, Array.from({ length: 20 }, (_, k) => k + 1).join(","), false]);
 check("cargo, DG and External Systems carve-outs are in it", [/does not take custody of/.test(wcPage), /IATA Dangerous Goods Regulations/.test(wcPage), /loss of, damage to or delay of any cargo/.test(wcPage)], [true, true, true]);
-check("no names of individuals", /\bM[rs]s?\. /.test(wcPage), false);
+console.log("\nWiseCCS MSA & EULA");
+const CCS_MSA = "https://smartcrm-hans.vercel.app/legal/msa-eula-wiseccs.html";
+const ccs = termSetFor("WiseCCS", resolveTermSets(null));
+check("WiseCCS quotes link to the WiseCCS MSA & EULA", [ccs.id, eulaLinkOf(ccs), ccs.eulaTitle], ["wiseccs", CCS_MSA, "WiseCCS® Master Services Agreement & EULA"]);
+check("a saved Hans set listing WiseCCS does not take it", termSetFor("WiseCCS", resolveTermSets({ quotation: { termSets: [{ id: "hans", productIds: ["iCAFFE", "WiseCCS"] }] } })).id, "wiseccs");
+const ccsPage = readFileSync(new URL("../public/legal/msa-eula-wiseccs.html", import.meta.url), "utf8");
+const ccsHeads = [...ccsPage.matchAll(/<h2>(\d+)\./g)].map((x) => Number(x[1]));
+check("the page: version, clauses 1 to 20 in order, no iCAFFE or WiseCargo wording", [ccsPage.includes("Version CCS 09-12-2026"), ccsHeads.join(","), /iCAFFE|WiseCargo/.test(ccsPage)], [true, Array.from({ length: 20 }, (_, k) => k + 1).join(","), false]);
+check("the three models, the statement and the 15-day payment are in it", [/Model 1: transaction-based revenue sharing/.test(ccsPage), /Model 2: hybrid/.test(ccsPage), /Model 3: subscription without infrastructure/.test(ccsPage), /pays it within 15 days of receiving a valid invoice/.test(ccsPage)], [true, true, true, true]);
+check("WiseCCS quote terms match the page: arbitration, 90-day export, no ₹500 per GB", [/arbitration seated in New Delhi/.test(ccs.tc), /90 days/.test(ccs.tc), /500 rupees|courts of Delhi/.test(ccs.tc)], [true, true, false]);
+check("no names of individuals in the WiseCCS page", /\bM[rs]s?\. /.test(ccsPage), false);
+check("no names of individuals",/\bM[rs]s?\. /.test(wcPage), false);
 check("the quote terms match the page: arbitration, 90-day export, suspension after notice", [/courts of Delhi/.test(wc.tc), /90 days/.test(wc.tc), /after reasonable notice/.test(wc.tc), /500 rupees/.test(wc.tc)], [false, true, true, false]);
 
 console.log(`\n${pass} passed, ${fail} failed`);
