@@ -97,7 +97,7 @@ AS $$
 BEGIN
   IF public.get_crm_user_id() IS NULL THEN RETURN NEW; END IF;   -- service role / SQL editor
   IF (NEW.approval_status IS DISTINCT FROM OLD.approval_status AND NEW.approval_status IN ('Approved', 'Rejected'))
-     OR (NEW.approved_by IS DISTINCT FROM OLD.approved_by AND COALESCE(NEW.approved_by, '') <> '') THEN
+     OR (NULLIF(btrim(NEW.approved_by), '') IS DISTINCT FROM NULLIF(btrim(OLD.approved_by), '') AND COALESCE(btrim(NEW.approved_by), '') <> '') THEN
     IF NOT public.is_quote_approver() THEN
       RAISE EXCEPTION 'Only a quote approver can approve or reject a discount (quote %).', COALESCE(NEW.quote_no, NEW.id)
         USING ERRCODE = '42501';
@@ -133,7 +133,7 @@ BEGIN
     RETURN NEW;
   END IF;
   IF (NEW.status = 'Active' AND OLD.status IS DISTINCT FROM 'Active')
-     OR (OLD.status = 'Active' AND NEW.account_no IS DISTINCT FROM OLD.account_no) THEN
+     OR (OLD.status = 'Active' AND NULLIF(btrim(NEW.account_no), '') IS DISTINCT FROM NULLIF(btrim(OLD.account_no), '')) THEN
     RAISE EXCEPTION 'Only Finance, Admin, MD or Director can activate an account or change its account number (%).', NEW.name
       USING ERRCODE = '42501';
   END IF;

@@ -89,13 +89,18 @@ check("pending row names the level and the reason", [rows[0].level, rows[0].reas
 check("decided row names who and the note", [dRow.bucket, dRow.decidedBy, dRow.decidedAt, dRow.decisionNote], ["decided", "MD One", "2026-12-05", "3-year term"]);
 check("last decision from the change log", lastDecision(decided).to, "Approved");
 check("bucket of a quote within limits", consoleBucket(plain), "other");
-const k = consoleKpis(rows);
+const k = consoleKpis(rows, "2026-12-09");
+check("average discount counts this month only", consoleKpis(rows, "2027-01-05").avgDiscount, 0);
 check("kpis: one pending, oldest 5 days", [k.pending, k.oldestDays], [1, 5]);
 check("kpis: average discount of discounted quotes", k.avgDiscount, 15);
 const lr = lineRows(builder());
 check("line: list, discount and offered rate", [lr[0].list, lr[0].discountPct, lr[0].offered], [10000, 15, 8500]);
 check("line without discount offers the list rate", lr[1].offered, 5000);
-check("custom quote lines use unit price and discount", lineRows({ items: [{ description: "Setup", qty: 2, unitPrice: 1000, discountPct: 10, amount: 1800 }] })[0].offered, 900);
+const cl = lineRows({ items: [{ description: "Setup", qty: 2, mrp: 1000, discountType: "pct", discountValue: 10, unitPrice: 900, amount: 1800 }] })[0];
+check("custom quote line: MRP is the list rate, unit price the offered rate", [cl.list, cl.discountPct, cl.offered, cl.amount], [1000, 10, 900, 1800]);
+check("custom quote line without MRP: no discount", lineRows({ items: [{ description: "Setup", qty: 1, unitPrice: 500, amount: 500 }] })[0].discountPct, 0);
+check("expired quote is not waiting", consoleBucket(builder({ status: "Expired" })), "other");
+check("customer-rejected quote is not waiting", consoleBucket(builder({ status: "Rejected" })), "other");
 const qd = quoteDiscounts(builder({ hans: { overallDiscountPct: 5, prepaymentDiscountPct: 3, amc: { deviations: ["AMC 15% instead of 20%"] } } }));
 check("quote discounts and AMC changes", [qd.overallPct, qd.prepaymentPct, qd.amcChanges], [5, 3, ["AMC 15% instead of 20%"]]);
 

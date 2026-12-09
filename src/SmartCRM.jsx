@@ -39,6 +39,7 @@ import PublicQuoteAccept from "./components/PublicQuoteAccept";
 import PublicBillConfirm from "./components/PublicBillConfirm";
 import PublicTerms from "./components/PublicTerms";
 import { becameDelivered, handoverOf, accountsIds } from "./lib/quotation/handover";
+import { consoleBucket } from "./lib/quotation/approvalConsole";
 import { isProjectSize, projectFromOpp, nextProjectNumber, setProjectChoice } from "./lib/projects";
 import Masters from "./components/Masters";
 import AiSettings from "./components/AiSettings";
@@ -2419,6 +2420,8 @@ export default function SmartCRM() {
           const existingAddrs = Array.isArray(existing?.addresses) ? existing.addresses : [];
           const enriched = enrichRow(r);
           if (enriched.status === "Active" && existing?.status !== "Active" && !_bulkCanActivate) enriched.status = existing?.status || "Pending Approval";
+          // An active account's number is Finance's: a re-upload by anyone else keeps it.
+          if (existing?.status === "Active" && !_bulkCanActivate && "accountNo" in enriched) enriched.accountNo = existing.accountNo || "";
           if (existingAddrs.length === 0) {
             const built = buildAddresses(r);
             if (built.length > 0) enriched.addresses = built;
@@ -2848,7 +2851,7 @@ export default function SmartCRM() {
       <ToastContainer />
       <a href="#main-content" className="skip-link">Skip to main content</a>
       <div className="app">
-        <Sidebar page={page} setPage={setPage} canBill={_canBill} canApprovals={_canApprovals} approvalsPending={_canApprovals ? (visibleQuotes || []).filter(q => q && !q.isDeleted && q.status !== "Revised" && q.approvalStatus === "Pending").length : 0} collapsed={collapsed} setCollapsed={setCollapsed} tickets={visibleTickets} leads={visibleLeads} collections={visibleCollections} currentUser={currentUser} onLogout={logout} orgUsers={orgUsers} customPermissions={customPermissions} myUnreadCount={myUnreadCount} canRestore={canRestore} leaveApprovals={leaveApprovalCount} mobileOpen={mobileNavOpen} onMobileClose={()=>setMobileNavOpen(false)}/>
+        <Sidebar page={page} setPage={setPage} canBill={_canBill} canApprovals={_canApprovals} approvalsPending={_canApprovals ? (visibleQuotes || []).filter(q => q && !q.isDeleted && consoleBucket(q) === "pending").length : 0} collapsed={collapsed} setCollapsed={setCollapsed} tickets={visibleTickets} leads={visibleLeads} collections={visibleCollections} currentUser={currentUser} onLogout={logout} orgUsers={orgUsers} customPermissions={customPermissions} myUnreadCount={myUnreadCount} canRestore={canRestore} leaveApprovals={leaveApprovalCount} mobileOpen={mobileNavOpen} onMobileClose={()=>setMobileNavOpen(false)}/>
         <div className="main">
           <Header page={page} onMenu={()=>setMobileNavOpen(true)} accounts={visibleAccounts} contacts={visibleContacts} opps={visibleOpps} tickets={visibleTickets} activities={visibleActivities} leads={visibleLeads} setPage={setPage} currentUser={currentUser} onLogout={logout} orgUsers={orgUsers} updates={visibleUpdates} myUnreadCount={myUnreadCount} onSyncAll={_canSyncAll ? syncAllToCloud : undefined} syncing={syncingAll}/>
           <div className="content" id="main-content" role="main">

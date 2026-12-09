@@ -1622,8 +1622,13 @@ It is finalised in Billing and posted to Collections, so Billing will not bill i
     } else {
       setQuotes(p=>p.map(q=>{
         if(q.id!==clean.id) return q;
-        const entries=diffEntries(q,clean);
-        return {...clean,changeLog:[...(q.changeLog||[]),...entries]};
+        // An approval covers the prices that were approved: changing the money on a
+        // quote that needs approval clears it, so it is approved again.
+        const moneyChanged=["subtotal","discount","total"].some(k=>Number(q[k]||0)!==Number(clean[k]||0));
+        const next=moneyChanged&&q.approvalStatus==="Approved"&&needsApproval(clean)
+          ?{...clean,approvalStatus:"",approvedBy:"",approvedAt:"",approvalNotes:""}:clean;
+        const entries=diffEntries(q,next);
+        return {...next,changeLog:[...(q.changeLog||[]),...entries]};
       }));
     }
     setModal(null);setFormErrors({});setDetail(null);

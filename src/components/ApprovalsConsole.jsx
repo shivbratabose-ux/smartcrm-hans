@@ -4,7 +4,7 @@
 // customer's account number and the quote is not billed (lib/quotation/approvalGate.js).
 // Rendered inside Quotations, so approve / reject are the same actions as the list's.
 import { useState, useMemo } from "react";
-import { Search, Check, X, ShieldCheck, Download, ExternalLink } from "lucide-react";
+import { Search, Check, X, ShieldCheck, Download, ExternalLink, Undo2 } from "lucide-react";
 import { consoleRows, consoleKpis, lineRows, quoteDiscounts } from "../lib/quotation/approvalConsole";
 import { currencySymbol } from "../lib/quotation/quoteDocument";
 import { billingClassLabel } from "../lib/quotation/commercial";
@@ -33,7 +33,7 @@ export default function ApprovalsConsole({ quotes = [], accounts = [], orgUsers 
   canApproveQuote = () => false, approversFor = () => [], onApprove, onReject, onOpenQuote, onClose }) {
   const ctx = useMemo(() => ({ quotes, accounts, users: orgUsers, priceRows, catalog, today }), [quotes, accounts, orgUsers, priceRows, catalog, today]);
   const rows = useMemo(() => consoleRows(ctx), [ctx]);
-  const kpis = useMemo(() => consoleKpis(rows), [rows]);
+  const kpis = useMemo(() => consoleKpis(rows, today), [rows, today]);
   const [tab, setTab] = useState("pending");
   const [search, setSearch] = useState("");
   const [owner, setOwner] = useState("");
@@ -52,8 +52,10 @@ export default function ApprovalsConsole({ quotes = [], accounts = [], orgUsers 
   const select = (id) => { setOpenId(id === openId ? null : id); setNote(""); setErr(""); };
   const decide = (kind) => {
     if (!open) return;
-    if (!note.trim()) { setErr(kind === "approve" ? "Give a reason for approving this discount. It is kept on the quote." : "Give a reason for rejecting, so the sales owner knows what to change."); return; }
-    if (kind === "approve") onApprove && onApprove(open, note.trim()); else onReject && onReject(open, note.trim());
+    if (!note.trim()) { setErr(kind === "approve" ? "Give a reason for approving this discount. It is kept on the quote." : kind === "sendback" ? "Say what the sales owner should change." : "Give a reason for rejecting, so the sales owner knows what to change."); return; }
+    if (kind === "approve") onApprove && onApprove(open, note.trim());
+    else if (kind === "sendback") onReject && onReject(open, `Sent back for changes: ${note.trim()}`);
+    else onReject && onReject(open, note.trim());
     setNote(""); setErr("");
   };
 
@@ -74,7 +76,7 @@ export default function ApprovalsConsole({ quotes = [], accounts = [], orgUsers 
         <div className="kpi"><div className="kpi-label">Awaiting approval</div><div className="kpi-val" style={{ color: kpis.pending ? "var(--amber)" : "var(--text2)" }}>{kpis.pending}</div></div>
         <div className="kpi"><div className="kpi-label">Value awaiting approval</div><div className="kpi-val">{money(kpis.pendingValue)}</div><div className="kpi-sub">committed, before GST</div></div>
         <div className="kpi"><div className="kpi-label">Oldest waiting</div><div className="kpi-val" style={{ color: kpis.oldestDays > 3 ? "var(--red)" : "var(--text2)" }}>{kpis.oldestDays} day{kpis.oldestDays === 1 ? "" : "s"}</div></div>
-        <div className="kpi"><div className="kpi-label">Average discount</div><div className="kpi-val">{pct(kpis.avgDiscount)}</div><div className="kpi-sub">of discounted quotations</div></div>
+        <div className="kpi"><div className="kpi-label">Average discount</div><div className="kpi-val">{pct(kpis.avgDiscount)}</div><div className="kpi-sub">discounted quotations this month</div></div>
       </div>
 
       <div className="filter-bar">
@@ -100,7 +102,7 @@ export default function ApprovalsConsole({ quotes = [], accounts = [], orgUsers 
               <Empty icon={<ShieldCheck size={22} />} title={tab === "pending" ? "Nothing is waiting for approval" : "No quotations"} sub={tab === "pending" ? "Quotes whose discount needs a decision appear here." : "Nothing matches the filters."} />
             ) : (
               <table className="tbl" style={{ width: "100%", borderCollapse: "collapse" }}>
-                <thead><tr>{["Quotation", "Customer", "Sales owner", ...(open ? [] : ["Products"]), "Value", "Discount", tab === "decided" ? "Decision" : "Needs", ...(open ? [] : [tab === "decided" ? "Decided by" : "Waiting"])].map((h) => <th key={h} style={th}>{h}</th>)}</tr></thead>
+                <thead><tr>{["Quotation", "Customer", "Sales owner", ...(open ? [] : ["Products"]), "Value", "Discount", tab === "decided" ? "Decision" : "Needs", ...(open ? [] : ["Why", tab === "decided" ? "Decided by" : "Waiting"])].map((h) => <th key={h} style={th}>{h}</th>)}</tr></thead>
                 <tbody>
                   {shown.map((r) => (
                     <tr key={r.id} onClick={() => select(r.id)} style={{ cursor: "pointer", background: r.id === openId ? "var(--s2, #F1F5F9)" : undefined }}>
@@ -111,6 +113,7 @@ export default function ApprovalsConsole({ quotes = [], accounts = [], orgUsers 
                       <td style={{ ...td, textAlign: "right", whiteSpace: "nowrap" }}>{money(r.value, r.currency)}</td>
                       <td style={{ ...td, textAlign: "right", fontWeight: 700, color: r.discount > 0 ? "#B45309" : "var(--text2)" }}>{pct(r.discount)}</td>
                       <td style={td}>{tab === "decided" ? approvalChip(r) : r.bucket === "pending" ? <span style={{ fontSize: 12 }}>{r.level}</span> : approvalChip(r)}</td>
+                      {!open && <td style={{ ...td, maxWidth: 240, fontSize: 11.5, color: "var(--text2)" }} title={r.reasons || r.decisionNote}>{(tab === "decided" ? r.decisionNote : r.reasons || r.blocker) || "—"}</td>}
                       {!open && <td style={{ ...td, whiteSpace: "nowrap" }}>{tab === "decided" ? `${r.decidedBy || "—"}${r.decidedAt ? `, ${r.decidedAt}` : ""}` : r.bucket === "pending" ? `${r.days} day${r.days === 1 ? "" : "s"}` : "—"}</td>}
                     </tr>
                   ))}
@@ -192,6 +195,7 @@ function QuoteDetail({ q, row, currentUser, canApprove, approvers, orgUsers, not
                 {err && <div style={{ color: "var(--red)", fontSize: 12, marginTop: 4 }}>{err}</div>}
                 <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
                   <button className="btn btn-primary" onClick={() => onDecide("approve")}><Check size={14} />Approve discount</button>
+                  <button className="btn btn-sec" title="Return to the sales owner to revise the pricing and resubmit" onClick={() => onDecide("sendback")}><Undo2 size={14} />Send back</button>
                   <button className="btn btn-sec" style={{ color: "var(--red)" }} onClick={() => onDecide("reject")}><X size={14} />Reject</button>
                 </div>
               </>

@@ -20,9 +20,11 @@ export function lastDecision(q) {
   return log.length ? log[log.length - 1] : null;
 }
 
-/** Which tab a quote sits on. */
+/** Which tab a quote sits on. Expired, customer-rejected and superseded quotes
+ *  never wait for a decision. Also drives the sidebar badge. */
 export function consoleBucket(q) {
-  if (q.approvalStatus === "Pending" || (discountBlocker(q) && q.approvalStatus !== "Rejected")) return "pending";
+  const closed = ["Expired", "Rejected", "Revised"].includes(q.status);
+  if (!closed && (q.approvalStatus === "Pending" || (discountBlocker(q) && q.approvalStatus !== "Rejected"))) return "pending";
   if (q.approvalStatus === "Approved" || q.approvalStatus === "Rejected") return "decided";
   return "other";
 }
@@ -49,7 +51,13 @@ export function consoleRows(ctx) {
 
 /** The quote's lines with list and offered rates. Custom quotes have no price-book lines. */
 export function lineRows(q) {
-  if (!q?.hans) return (q?.items || []).map((l, i) => ({ no: i + 1, name: l.name || l.description || "Item", code: "", qty: n(l.qty), unit: l.unit || "", list: n(l.unitPrice), discountPct: n(l.discount ?? l.discountPct), offered: r2(n(l.unitPrice) * (1 - n(l.discount ?? l.discountPct) / 100)), amount: r2(n(l.total ?? l.amount)), cls: "" }));
+  // Custom quote lines (Quotations recalc): list = MRP when given, offered = unit price.
+  if (!q?.hans) return (q?.items || []).map((l, i) => {
+    const mrp = n(l.mrp), offered = n(l.unitPrice), list = mrp > 0 ? mrp : offered;
+    const disc = list > 0 ? Math.round((1 - offered / list) * 10000) / 100 : 0;
+    return { no: i + 1, name: l.chargeName || l.description || "Item", code: "", qty: n(l.qty), unit: l.unit || "", list: r2(list), discountPct: Math.max(0, disc),
+      offered: r2(offered), amount: r2(l.amount), cls: "" };
+  });
   return (q.items || []).map((l, i) => {
     const list = n(l.unitPriceResolved), disc = Math.min(100, Math.max(0, n(l.discountPct)));
     return { no: l.lineNo || i + 1, name: l.name || l.productCode, code: l.productCode || "", qty: n(l.qty), unit: l.unit || "", list: r2(list), discountPct: disc,
@@ -67,10 +75,11 @@ export function quoteDiscounts(q) {
   };
 }
 
-/** Header figures for the console. */
-export function consoleKpis(rows) {
+/** Header figures for the console. Average discount: quotes created this month. */
+export function consoleKpis(rows, today = "") {
   const pending = rows.filter((r) => r.bucket === "pending");
-  const discounted = rows.filter((r) => r.discount > 0);
+  const month = iso(today).slice(0, 7);
+  const discounted = rows.filter((r) => r.discount > 0 && (!month || String(r.createdDate).slice(0, 7) === month));
   return {
     pending: pending.length, pendingValue: r2(pending.reduce((s, r) => s + r.value, 0)), oldestDays: pending.reduce((m, r) => Math.max(m, r.days), 0),
     avgDiscount: discounted.length ? Math.round((discounted.reduce((s, r) => s + r.discount, 0) / discounted.length) * 10) / 10 : 0,
