@@ -48,6 +48,19 @@ export const AMS_TC = [
   "Validity. This quotation is valid until {{validUntil}}; after that the rates may be renegotiated. Once accepted, the rates are firm for the contract period under normal business conditions, subject to rate revision under the AMS® MSA.",
 ].join("\n");
 
+/** Terms for E-Annex Ultra: desktop software licensed per location, AMC from contract year 2 (9 Dec 2026). */
+export const EANNEX_TC = [
+  "Licence. Each licence is for one location (branch), for up to 1+4 users, as quoted. It is non-exclusive and non-transferable; moving it to another machine or location is a reinstallation, charged as per the rate list.",
+  "Intellectual property. {{product}}, including any customisation, remains the property of {{company}}",
+  "AMC. From contract year 2 (year 1 is under warranty), the AMC is billed annually in advance for each location, with the yearly increase (GRI) shown in this quotation. Support and software updates are provided while the AMC is paid.",
+  "Your data. Your data is stored on your own machines and stays yours. Please keep regular backups; {{company}} is not liable for data lost from your machines.",
+  "DSC and ICEGATE. You provide the DSC of your authorised person, registered at ICEGATE. Filing, acknowledgement and approval of shipping bills and bills of entry are subject to ICEGATE.",
+  "Customs data. Customs codes, tariffs and rates in the software are maintained with care, but please cross-check them against official notifications. {{company}} is not liable for loss caused by errors in such data.",
+  "Confidentiality. The contents of this quotation are confidential and may not be shared with third parties without written consent.",
+  "Continuity. If AMC fees remain unpaid, support and updates stop. {{company}} is not liable for business loss arising from this.",
+  "Validity. This quotation is valid until {{validUntil}}. Disputes are subject to the jurisdiction of the courts of Delhi, India.",
+].join("\n");
+
 export const BUILTIN_TERM_SETS = [
   {
     id: "orbis", name: "OrbisOne products", productIds: ["OrbisOne", "OrbisEDI"], isDefault: false,
@@ -60,6 +73,13 @@ export const BUILTIN_TERM_SETS = [
     eulaTitle: "AMS® Master Services Agreement & EULA", eulaMode: "link", eulaUrl: `${SMART_CRM_SITE}/legal/msa-eula-ams.html`, eulaBody: "",
     governing: "The {{product}} services are provided under the Hans Infomatic AMS® Master Services Agreement and EULA (MSA). The accepted quotation serves as the Order Form under it.",
     tc: AMS_TC,
+  },
+  {
+    // Same governing agreement as the Hans set until E-Annex Ultra has licence terms of its own.
+    id: "eannex", name: "E-Annex Ultra", productIds: ["EANNEX"], isDefault: false,
+    eulaTitle: "Hans Infomatic Master Services Agreement & EULA", eulaMode: "link", eulaUrl: `${SMART_CRM_SITE}/legal/msa-eula-icaffe.html`, eulaBody: "",
+    governing: "Use of {{product}} is governed by the Hans Infomatic Master Services Agreement and End-User Licence Agreement (MSA & EULA). The accepted quotation serves as the Order Form under it.",
+    tc: EANNEX_TC,
   },
   {
     id: "hans", name: "Hans products (iCAFFE and others)", productIds: ["iCAFFE"], isDefault: true,

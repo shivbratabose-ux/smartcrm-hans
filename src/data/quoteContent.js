@@ -53,12 +53,45 @@ const AMS_SECTIONS = {
 };
 for (const id of ["AMSOcean", "AMSAir", "AMSIGM"]) PRODUCT_CONTENT[id] = { brand: "AMS®", about: AMS_ABOUT, sections: AMS_SECTIONS };
 
+// E-Annex Ultra: desktop software for customs brokers, sold as a licence per
+// location (branch) with AMC from contract year 2. Wording from the E-Annex
+// Ultra FAQ (Jan 2026) and the price list (P18, EA02–EA08).
+const EANNEX_ABOUT = [
+  "E-Annex Ultra is Hans Infomatic's desktop software for customs brokers and freight forwarders. It prepares and files Shipping Bills for exports and Bills of Entry for imports (home consumption, in-bond and ex-bond) with Indian Customs through ICEGATE, in line with the latest customs technical requirements.",
+  "Job files and PDFs are signed with your Digital Signature Certificate. Data can be uploaded in bulk from Excel, MIS reports can be set to your needs, and an automatic backup protects your data.",
+];
+const EANNEX_SECTIONS = {
+  // A services-only quote (reinstallation, CHA changes) has no installation or training.
+  implementation: (p) => [
+    p.hasLicence
+      ? ["Installation", "On your server and client machines, by our support team, once the order and your CHA and ICEGATE details are received."]
+      : ["Services", "Carried out by our support team once the order is received."],
+    p.hasLicence && ["Training", "User guidance during installation, so your team can start filing straight away."],
+    ["Support", "Technical support by phone and email, from 9:30 am to 6:30 pm, Monday to Saturday, except public holidays."],
+  ].filter(Boolean),
+  payment: (p) => [
+    p.hasOneTime !== false && ["One-time charges", p.milestoneText || p.paymentTerms || "100% with the purchase order; installation starts on receipt."],
+    ["How to pay", `Account-payee cheque, RTGS or NEFT in favour of ${p.company}, payable at New Delhi. Fees once received are not refundable.`],
+  ].filter(Boolean),
+  requirements: () => [
+    ["Machines", "A server machine and a client machine for each user, on your office network, with licensed operating system software and an internet connection. Hardware and licences are not included in this quotation."],
+    ["DSC", "The Digital Signature Certificate of your authorised person, registered at ICEGATE."],
+  ],
+};
+PRODUCT_CONTENT.EANNEX = { brand: "E-Annex Ultra", about: EANNEX_ABOUT, sections: EANNEX_SECTIONS };
+
 // Keyed by price-row code: { purpose, extra: [[label, value]], features, featureNote }.
 // `features` replaces the list derived from the row's description.
 // OrbisOne and Orbis EDI plans are not listed here: their content comes from
 // data/orbisQuote.js (lib/quotation/orbisRules.js → orbisPlanContent), because
 // it depends on where the customer is.
-export const PLAN_CONTENT = {};
+export const PLAN_CONTENT = {
+  P18: {
+    purpose: "Preparation and filing of Shipping Bills and Bills of Entry with Indian Customs (ICEGATE).",
+    extra: [["Licence", "Per location (branch), for up to 1+4 users"]],
+    features: ["Shipping Bills (export)", "Bills of Entry: home consumption, in-bond and ex-bond", "Direct filing with ICEGATE", "Digital signing of job files and PDFs", "Bulk upload from Excel", "MIS reports, customisable", "Automatic backup"],
+  },
+};
 
 /** Footnote on every quotation. `p` = { company, customer }. */
 export const CONFIDENTIAL_NOTE = (p) => `Confidential. This quotation, including its prices, rates, discounts, product scope, plan details and terms, is confidential and proprietary information of ${p.company}, shared only with ${p.customer || "the addressee"} to evaluate this proposal. Please do not disclose, copy, publish or forward it, in whole or in part, to any third party (including other vendors, consultants or competitors) without our prior written consent, except to your own employees and advisers who need to know it for this evaluation and are bound by confidentiality obligations no less strict than these. If you have received it in error, please let us know and delete it. These obligations continue whether or not an order is placed, in line with the confidentiality clause of the governing terms.`;

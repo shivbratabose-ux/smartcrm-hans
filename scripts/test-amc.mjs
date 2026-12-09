@@ -1,5 +1,5 @@
 // AMC on one-time licences. Run: node scripts/test-amc.mjs
-import { computeAmc, amcRules, escalationFactor, amcTermText, describeEscalation } from "../src/lib/quotation/amc.js";
+import { computeAmc, amcRules, escalationFactor, amcTermText, describeEscalation, griText } from "../src/lib/quotation/amc.js";
 
 let pass = 0, fail = 0;
 const check = (name, got, want) => {
@@ -45,7 +45,7 @@ check("overrides with no licence don't flag", computeAmc([saas], { overrides: { 
 
 console.log("\nWording");
 check("escalation text", [describeEscalation({ fixedYears: 2, escalationPct: 10, escalationEvery: 2 }), describeEscalation({ fixedYears: 1, escalationPct: 5, escalationEvery: 1 })], ["fixed 2 yrs, then +10% every 2 yrs", "fixed 1 yr, then +5% every year"]);
-check("term line", amcTermText(a), "AMC: 20% of the licence fee per year, from contract year 2 (year 1 under warranty); fixed 2 yrs, then +10% every 2 yrs. Billed annually in advance.");
+check("term line", amcTermText(a), "AMC: 20% of the licence fee per year, from contract year 2 (year 1 under warranty); yearly increase (GRI) +10% every 2 years, from contract year 4. Billed annually in advance.");
 
 console.log("\nCustomizable: list price, fixed amount per unit");
 const disc = { ...licence, discountPct: 10, grossPerPeriod: 1000000, lineTotal: 900000, billedQty: 1 };
@@ -65,7 +65,7 @@ const P18FLAT = [{ code: "P18", amcFixed: 10000, amcEscalationPct: 0 }];
 const flatA = computeAmc([eannex], { catalogue: P18FLAT });
 check("E-Annex ALR flat: ₹20,000 every year for 2 branches", flatA.schedule.map((y) => y.amount), [20000, 20000, 20000, 20000, 20000]);
 check("flat by the product's own rule is not a change", flatA.breached, false);
-check("flat wording", amcTermText(flatA), "AMC: ₹10,000 per unit per year, from contract year 2 (year 1 under warranty); no increase. Billed annually in advance.");
+check("flat wording", amcTermText(flatA), "AMC: ₹10,000 per unit per year, from contract year 2 (year 1 under warranty); no yearly increase. Billed annually in advance.");
 const up = computeAmc([eannex], { catalogue: P18FLAT, overrides: { lineFixed: { P18: 12000 } } });
 check("rep moves ALR up to ₹12,000 → approval", [up.annual, up.breached, up.deviations], [24000, true, ["AMC on E-Annex Ultra: ₹12,000 per unit instead of ₹10,000"]]);
 const down = computeAmc([eannex], { catalogue: P18FLAT, overrides: { lineFixed: { P18: 8000 } } });
@@ -78,9 +78,24 @@ check("same as the product's rule is not a change", computeAmc([eannex], { catal
 const both = computeAmc([eannex, licence], { catalogue: P18FLAT });
 check("flat ALR beside a licence on the company rule: each keeps its own increase",
   both.schedule.map((y) => y.amount), [220000, 220000, 240000, 240000, 262000]);
-check("mixed wording names each line", [both.terms.mixed, amcTermText(both).startsWith("AMC: E-Annex Ultra: ₹10,000 per unit per year, no increase; Perpetual Licence: 20% of the licence fee per year, fixed 2 yrs, then +10% every 2 yrs")], [true, true]);
+check("mixed wording names each line", [both.terms.mixed, amcTermText(both).startsWith("AMC: E-Annex Ultra: ₹10,000 per unit per year, no yearly increase; Perpetual Licence: 20% of the licence fee per year, yearly increase (GRI) +10% every 2 years, from contract year 4")], [true, true]);
 check("company escalation change doesn't touch the flat ALR", computeAmc([eannex], { catalogue: P18FLAT, overrides: { escalationPct: 15 } }).schedule.map((y) => y.amount), [20000, 20000, 20000, 20000, 20000]);
 check("…and isn't a deviation when only the flat line is on the quote", computeAmc([eannex], { catalogue: P18FLAT, overrides: { escalationPct: 15 } }).breached, false);
+
+console.log("\nE-Annex Ultra: AMC per branch, GRI 10% a year, 10–15% without approval");
+const P18GRI = [{ code: "P18", unit: "Branch", amcFixed: 10000, amcEscalationPct: 10, amcEscalationMaxPct: 15, amcFixedYears: 1, amcEscalationEvery: 1 }];
+const g = computeAmc([eannex], { catalogue: P18GRI });
+check("₹10,000 per branch × 2, then +10% every year from contract year 3", [g.annual, g.schedule.map((y) => y.amount), g.breached], [20000, [20000, 22000, 24200, 26620, 29282], false]);
+check("per branch, and the band is on the line", [g.lines[0].unit, g.lines[0].escalationMin, g.lines[0].escalationMax], ["branch", 10, 15]);
+check("term wording", amcTermText(g), "AMC: ₹10,000 per branch per year, from contract year 2 (year 1 under warranty); yearly increase (GRI) +10% a year, from contract year 3. Billed annually in advance.");
+const g12 = computeAmc([eannex], { catalogue: P18GRI, overrides: { lineEscalation: { P18: 12 } } });
+check("rep sets 12%: inside 10–15%, no approval", [g12.schedule[1].amount, g12.breached], [22400, false]);
+check("15% is still inside the band", computeAmc([eannex], { catalogue: P18GRI, overrides: { lineEscalation: { P18: 15 } } }).breached, false);
+const g18 = computeAmc([eannex], { catalogue: P18GRI, overrides: { lineEscalation: { P18: 18 } } });
+check("18% is outside: approval, and the reason gives the band", [g18.breached, g18.deviations], [true, ["AMC increase on E-Annex Ultra: 18% instead of 10–15%"]]);
+check("below 10% needs approval too", computeAmc([eannex], { catalogue: P18GRI, overrides: { lineEscalation: { P18: 5 } } }).breached, true);
+check("rep moves the AMC amount: per branch in the reason", computeAmc([eannex], { catalogue: P18GRI, overrides: { lineFixed: { P18: 12000 } } }).deviations, ["AMC on E-Annex Ultra: ₹12,000 per branch instead of ₹10,000"]);
+check("GRI text", [griText({ escalationPct: 10, fixedYears: 1, escalationEvery: 1 }, 2), griText({ escalationPct: 10, fixedYears: 2, escalationEvery: 2 }, 2), griText({ escalationPct: 0 }, 2)], ["+10% a year, from contract year 3", "+10% every 2 years, from contract year 4", "none"]);
 
 console.log(`\n${fail === 0 ? "ALL PASS" : "FAILURES"} — ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -18,8 +18,7 @@ import { useState, useRef } from "react";
 import { AlertTriangle, RotateCcw, Clock, Plus, Trash2, X, Tag, Globe, Download, Upload } from "lucide-react";
 import {
   QUOTE_CONFIG, HANS_CATALOGUE, PRICING_BANDS, ICAFFE_EDITIONS,
-  ICAFFE_BAND_LABELS, ICAFFE_BAND_FROM, QUOTE_TERMS, QUOTE_SEGMENTS, PRICING_MODELS, QUOTE_UNITS,
-} from "../data/quotationMasters";
+  ICAFFE_BAND_LABELS, ICAFFE_BAND_FROM, QUOTE_TERMS, QUOTE_SEGMENTS, PRICING_MODELS, QUOTE_UNITS, isSupersededValue } from "../data/quotationMasters";
 
 const RATE_SOURCES = ["Flat", "Band", "iCAFFE", "Slab"];
 import { validateCcsRule } from "../lib/quotation/pricingEngine";
@@ -88,7 +87,7 @@ function mergeCatalogue(saved, appCatalog) {
     const sv = savedByCode.get(base.code);
     if (!sv) return base;
     const out = { ...base };
-    for (const f of CATALOGUE_OVERLAY_FIELDS) if (f in sv) out[f] = sv[f];
+    for (const f of CATALOGUE_OVERLAY_FIELDS) if (f in sv && !isSupersededValue(base.code, f, sv[f])) out[f] = sv[f];
     return out;
   };
   const merged = HANS_CATALOGUE.map(overlay);
