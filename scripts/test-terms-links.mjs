@@ -16,14 +16,25 @@ check("billing structure: a licence shapes the contract most, then revenue share
   [pickBillingStructure({ licence: true, subscription: true }), pickBillingStructure({ revenueShare: true, usage: true }), pickBillingStructure({ hybrid: true, usage: true }), pickBillingStructure({ subscription: true, usage: true }), pickBillingStructure({ usage: true }), pickBillingStructure({})],
   ["licence", "revenue_share", "hybrid", "subscription", "usage", ""]);
 
+const AMS_MSA = "https://smartcrm-hans.vercel.app/legal/msa-eula-ams.html";
 const plain = resolveTermSets(null);
-check("with no billing links set, every quote keeps its product's link (today: the MSA)", eulaLinkOf(termSetFor("AMSOcean", plain), undefined, "usage"), MSA);
+check("with no billing links set, every quote keeps its product's link (AMS: the AMS MSA)", eulaLinkOf(termSetFor("AMSOcean", plain), undefined, "usage"), AMS_MSA);
+check("AMS Air and IGM-EGM link to the AMS MSA too", ["AMSAir", "AMSIGM"].map((p) => eulaLinkOf(termSetFor(p, plain))), [AMS_MSA, AMS_MSA]);
+check("iCAFFE still links to the iCAFFE MSA, OrbisOne to its own terms", [eulaLinkOf(termSetFor("iCAFFE", plain)), eulaLinkOf(termSetFor("OrbisOne", plain))], [MSA, "https://orbisone.in/terms.html"]);
+check("the AMS governing line names the AMS MSA", termSetFor("AMSIGM", plain).governing.includes("AMS® Master Services Agreement"), true);
+const oldSaved = resolveTermSets({ quotation: { termSets: [{ id: "ams", eulaTitle: "Hans Infomatic Master Services Agreement & EULA", eulaUrl: MSA, tc: "Edited terms." }] } }).find((s) => s.id === "ams");
+check("a saved AMS set still on the old iCAFFE link moves to the AMS MSA and keeps its own edits", [oldSaved.eulaUrl, oldSaved.eulaTitle, oldSaved.tc], [AMS_MSA, "AMS® Master Services Agreement & EULA", "Edited terms."]);
+const OLD_AMS_TC = ["Billing. Usage charges are billed on the 1st day of each month, on the actual volume filed in the previous month.", "Escalation. Rates escalate by 10% every year.", "Taxes. GST and government levies are charged extra; any statutory change, new duty or tax is billed additionally. Other than TDS, no other deductions are allowed.", "Customs charges. Customs receipted charges, bank challans, penalties and levies are on the customer's account.", "Payment. Invoices are payable as per the Master MSA, or else within 7 days of the invoice date. Delayed payments attract interest on the outstanding amount as per MSME guidelines.", "DSC. The customer provides the DSC of its authorised person registered at ICEGATE; it is used only for the customer's filings.", "ICEGATE. Filing, acknowledgement and approval of IGM, EGM, amendments, CTM and TP are subject to ICEGATE.", "Liability. {{company}} is not liable for indirect, incidental or consequential loss, including loss of profit, business or data. Liability, if any, is limited to the total value of the quoted services, except for gross negligence or wilful misconduct.", "Data retention. Transactional records are kept as per the standard policy or the master agreement; extended retention can be agreed in the final agreement.", "Validity. This quotation is valid until {{validUntil}}; after that the rates may be renegotiated. Once accepted, the rates are firm for the contract period under normal business conditions, subject to the yearly escalation."].join("\n");
+const oldTc = resolveTermSets({ quotation: { termSets: [{ id: "ams", tc: OLD_AMS_TC }] } }).find((s) => s.id === "ams");
+check("a saved AMS set still on the old terms gets the terms that follow the AMS MSA", [oldTc.tc.includes("10% every year"), oldTc.tc.includes("payable in full by the 15th day")], [false, true]);
+const ownLink =resolveTermSets({ quotation: { termSets: [{ id: "ams", eulaUrl: "https://example.com/our-ams.pdf" }] } }).find((s) => s.id === "ams");
+check("a saved AMS set with a link of its own keeps it", ownLink.eulaUrl, "https://example.com/our-ams.pdf");
 
 const saved = upsertTermSet([], { ...plain.find((s) => s.id === "ams"), byBilling: { usage: "https://example.com/ams-usage-terms.pdf", subscription: " " } }, "2026-11-21");
 const sets = resolveTermSets({ quotation: { termSets: saved } });
 const ams = termSetFor("AMSIGM", sets);
 check("a usage-billed AMS quote links to the AMS usage document", eulaLinkOf(ams, undefined, "usage"), "https://example.com/ams-usage-terms.pdf");
-check("a billing structure with no link of its own falls back to the set's link", eulaLinkOf(ams, undefined, "licence"), MSA);
+check("a billing structure with no link of its own falls back to the set's link", eulaLinkOf(ams, undefined, "licence"), AMS_MSA);
 check("blank links are not kept", Object.keys(ams.byBilling), ["usage"]);
 check("other products are untouched", eulaLinkOf(termSetFor("iCAFFE", sets), undefined, "usage"), MSA);
 

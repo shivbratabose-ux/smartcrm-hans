@@ -41,9 +41,9 @@ const AMS_SECTIONS = {
   ],
   payment: (p) => [
     p.hasOneTime && ["One-time charges", p.milestoneText || "Payable with the order."],
-    ["Usage charges", "Billed on the 1st day of each month, on the actual volume filed in the previous month. Payment is due as per the Master MSA, or else within 7 days of the invoice date."],
+    ["Usage charges", "Invoiced by the 5th day of each month, on the jobs created in the previous month; payable in full by the 15th of the same month, as per the AMS® MSA."],
     ["Taxes and levies", "GST and government levies are charged extra. Other than TDS, no other deductions are allowed. Customs receipted charges, bank challans, penalties and levies are on the customer's account."],
-    ["How to pay", `Account-payee cheque, RTGS or NEFT in favour of ${p.company}, payable at New Delhi.`],
+    ["How to pay", `RTGS, NEFT or demand draft in favour of ${p.company}, payable at New Delhi.`],
   ].filter(Boolean),
   requirements: () => [
     ["DSC", "The Digital Signature Certificate of your authorised person, registered at ICEGATE, used only for your filings."],
