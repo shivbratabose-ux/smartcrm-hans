@@ -39,7 +39,7 @@ check("a billing structure with no link of its own falls back to the set's link"
 check("blank links are not kept", Object.keys(ams.byBilling), ["usage"]);
 check("other products are untouched", eulaLinkOf(termSetFor("iCAFFE", sets), undefined, "usage"), MSA);
 
-const quote = (items) => ({ quoteNo: "Q1", createdDate: "2026-11-21", items, hans: { party: { name: "Cargomar" } } });
+const quote = (items) => ({ quoteNo: "Q1", createdDate: "2026-11-21", items, hans: { party: { name: "Sample Forwarders" } } });
 const amsQuote = quote([
   { productCode: "AMS02", name: "Ocean Consol Filing (SCMTR)", pricingModel: "Per-transaction", billingClass: "transaction", unit: "HBL", qty: 0, unitPriceResolved: 800 },
   { productCode: "AMS10", name: "One-time Registration", pricingModel: "Implementation", billingClass: "one_time", unit: "Fixed", qty: 1, unitPriceResolved: 5000, lineTotal: 5000 },
@@ -82,6 +82,24 @@ check("a perpetual licence survives anything but breach, and is never told to st
 check("warranty period, AMC lapse, lock-in only for subscriptions, safety carve-out, staff data", [/7\.2 <b>Warranty period/.test(whPage), /If AMC is not renewed, the Perpetual Licence continues/.test(whPage), /neither Party may end a Subscription for convenience during its first twelve/.test(whPage), /do not replace the Customer’s safety management system/.test(whPage), /11\.2 <b>Workforce data/.test(whPage)], [true, true, true, true, true]);
 check("WiseHandling quote terms match the page: arbitration, 90-day export, suspension after notice, no ₹500 per GB", [/arbitration seated in New Delhi/.test(wh.tc), /90 days/.test(wh.tc), /after reasonable notice/.test(wh.tc), /500 rupees|courts of Delhi|customs codes/.test(wh.tc)], [true, true, true, false]);
 check("no names of individuals or customers in the WiseHandling page", [/\bM[rs]s?\. /.test(whPage), /\b\d+ stations\b/i.test(whPage)], [false, false]);
+
+console.log("\nE-Annex Ultra MSA & EULA");
+const EA_MSA = "https://smartcrm-hans.vercel.app/legal/msa-eula-eannex.html";
+const ea = termSetFor("EANNEX", resolveTermSets(null));
+check("E-Annex quotes link to the E-Annex Ultra MSA & EULA", [ea.id, eulaLinkOf(ea), eulaLinkOf(ea, undefined, "licence"), ea.eulaTitle], ["eannex", EA_MSA, EA_MSA, "E-Annex Ultra Master Services Agreement & EULA"]);
+const eaOld = resolveTermSets({ quotation: { termSets: [{ id: "eannex", eulaTitle: "Hans Infomatic Master Services Agreement & EULA", eulaUrl: MSA, tc: "Edited terms." }] } }).find((s) => s.id === "eannex");
+check("a saved E-Annex set still on the iCAFFE link moves to the E-Annex MSA and keeps its own edits", [eaOld.eulaUrl, eaOld.eulaTitle, eaOld.tc], [EA_MSA, "E-Annex Ultra Master Services Agreement & EULA", "Edited terms."]);
+const OLD_EA_TC = ["Licence. Each licence is for one location (branch), for up to 1+4 users, as quoted. It is non-exclusive and non-transferable; moving it to another machine or location is a reinstallation, charged as per the rate list.", "Intellectual property. {{product}}, including any customisation, remains the property of {{company}}", "AMC. From contract year 2 (year 1 is under warranty), the AMC is billed annually in advance for each location, with the yearly increase (GRI) shown in this quotation. Support and software updates are provided while the AMC is paid.", "Your data. Your data is stored on your own machines and stays yours. Please keep regular backups; {{company}} is not liable for data lost from your machines.", "DSC and ICEGATE. You provide the DSC of your authorised person, registered at ICEGATE. Filing, acknowledgement and approval of shipping bills and bills of entry are subject to ICEGATE.", "Customs data. Customs codes, tariffs and rates in the software are maintained with care, but please cross-check them against official notifications. {{company}} is not liable for loss caused by errors in such data.", "Confidentiality. The contents of this quotation are confidential and may not be shared with third parties without written consent.", "Continuity. If AMC fees remain unpaid, support and updates stop. {{company}} is not liable for business loss arising from this.", "Validity. This quotation is valid until {{validUntil}}. Disputes are subject to the jurisdiction of the courts of Delhi, India."].join("\n");
+const eaOldTc = resolveTermSets({ quotation: { termSets: [{ id: "eannex", tc: OLD_EA_TC }] } }).find((s) => s.id === "eannex");
+check("a saved E-Annex set still on the old terms gets the terms that follow its MSA", [/courts of Delhi/.test(eaOldTc.tc), /arbitration seated in New Delhi/.test(eaOldTc.tc)], [false, true]);
+check("iCAFFE keeps the iCAFFE MSA", eulaLinkOf(termSetFor("iCAFFE", resolveTermSets(null))), MSA);
+const eaPage = readFileSync(new URL("../public/legal/msa-eula-eannex.html", import.meta.url), "utf8");
+const eaHeads = [...eaPage.matchAll(/<h2>(\d+)\./g)].map((x) => Number(x[1]));
+check("the page: version, clauses 1 to 20 in order, no other product's wording", [eaPage.includes("Version EA 10-12-2026"), eaHeads.join(","), /iCAFFE|WiseCargo|WiseCCS|WiseHandling/.test(eaPage)], [true, Array.from({ length: 20 }, (_, k) => k + 1).join(","), false]);
+check("licence per location survives an AMC lapse; the customer owns its filings; no hosting or Sub-Processor terms",
+  [/A Licence ends only if Hans terminates it for the Customer’s breach/.test(eaPage), /If AMC is not renewed or not paid, the Licence continues/.test(eaPage), /remains responsible for them/.test(eaPage), /Sub-Processor|Hosted Deployment/.test(eaPage)], [true, true, true, false]);
+check("E-Annex quote terms match the page: arbitration, AMC lapse, no courts of Delhi", [/arbitration seated in New Delhi/.test(ea.tc), /licence continues but support and updates stop/.test(ea.tc), /courts of Delhi/.test(ea.tc)], [true, true, false]);
+check("no names of individuals, customers or quotation numbers in the E-Annex page", [/\bM[rs]s?\. /.test(eaPage), /\/SQ\/\d/.test(eaPage)], [false, false]);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
