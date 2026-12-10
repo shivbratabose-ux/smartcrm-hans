@@ -30,7 +30,9 @@
 --   DROP FUNCTION IF EXISTS public.quote_approval_guard();
 --   DROP FUNCTION IF EXISTS public.account_activation_guard();
 --   DROP FUNCTION IF EXISTS public.is_quote_approver();
---   and re-run quote_to_accounts_v1.sql for the earlier is_quote_desk_member().
+--   then re-run quote_to_accounts_v1.sql for the earlier is_quote_desk_member(),
+--   and only after that:
+--   DROP FUNCTION IF EXISTS public.quote_config_user_ids(BOOLEAN);
 
 BEGIN;
 

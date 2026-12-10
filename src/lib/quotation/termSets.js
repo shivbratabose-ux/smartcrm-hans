@@ -86,17 +86,18 @@ export const AMS_TC = [
   "Validity. This quotation is valid until {{validUntil}}; after that the rates may be renegotiated. Once accepted, the rates are firm for the contract period under normal business conditions, subject to rate revision under the AMS® MSA.",
 ].join("\n");
 
-/** Terms for E-Annex Ultra: desktop software licensed per location, AMC from contract year 2 (9 Dec 2026). */
+/** Terms for E-Annex Ultra, in line with the E-Annex Ultra MSA & EULA (10 Dec 2026): desktop software
+ *  licensed per location, AMC from contract year 2. */
 export const EANNEX_TC = [
-  "Licence. Each licence is for one location (branch), for up to 1+4 users, as quoted. It is non-exclusive and non-transferable; moving it to another machine or location is a reinstallation, charged as per the rate list.",
+  "Licence. Each licence is for one location (branch), for the users quoted. It is non-exclusive and non-transferable; moving it to another machine or location is a reinstallation, charged as per the rate list.",
   "Intellectual property. {{product}}, including any customisation, remains the property of {{company}}",
-  "AMC. From contract year 2 (year 1 is under warranty), the AMC is billed annually in advance for each location, with the yearly increase (GRI) shown in this quotation. Support and software updates are provided while the AMC is paid.",
+  "AMC. From contract year 2 (year 1 is under warranty), the AMC is billed annually in advance for each location, with the yearly increase (GRI) shown in this quotation. Support and software updates, including those for ICEGATE changes, are provided while the AMC is paid.",
   "Your data. Your data is stored on your own machines and stays yours. Please keep regular backups; {{company}} is not liable for data lost from your machines.",
-  "DSC and ICEGATE. You provide the DSC of your authorised person, registered at ICEGATE. Filing, acknowledgement and approval of shipping bills and bills of entry are subject to ICEGATE.",
+  "Your filings. You remain responsible for the filings you make, as customs broker, importer or exporter. You provide the DSC of your authorised person, registered at ICEGATE. Filing, acknowledgement and approval of shipping bills and bills of entry are subject to ICEGATE.",
   "Customs data. Customs codes, tariffs and rates in the software are maintained with care, but please cross-check them against official notifications. {{company}} is not liable for loss caused by errors in such data.",
   "Confidentiality. The contents of this quotation are confidential and may not be shared with third parties without written consent.",
-  "Continuity. If AMC fees remain unpaid, support and updates stop. {{company}} is not liable for business loss arising from this.",
-  "Validity. This quotation is valid until {{validUntil}}. Disputes are subject to the jurisdiction of the courts of Delhi, India.",
+  "Continuity. If the AMC is not renewed, the licence continues but support and updates stop, and the software may no longer meet ICEGATE's requirements. {{company}} is not liable for business loss arising from this.",
+  "Validity. This quotation is valid until {{validUntil}}. Disputes are settled by arbitration seated in New Delhi, as set out in the E-Annex Ultra MSA & EULA.",
 ].join("\n");
 
 export const BUILTIN_TERM_SETS = [
@@ -113,10 +114,10 @@ export const BUILTIN_TERM_SETS = [
     tc: AMS_TC,
   },
   {
-    // Same governing agreement as the Hans set until E-Annex Ultra has licence terms of its own.
+    // E-Annex Ultra MSA & EULA (10 Dec 2026): a per-location licence for desktop customs filing software.
     id: "eannex", name: "E-Annex Ultra", productIds: ["EANNEX"], isDefault: false,
-    eulaTitle: "Hans Infomatic Master Services Agreement & EULA", eulaMode: "link", eulaUrl: `${SMART_CRM_SITE}/legal/msa-eula-icaffe.html`, eulaBody: "",
-    governing: "Use of {{product}} is governed by the Hans Infomatic Master Services Agreement and End-User Licence Agreement (MSA & EULA). The accepted quotation serves as the Order Form under it.",
+    eulaTitle: "E-Annex Ultra Master Services Agreement & EULA", eulaMode: "link", eulaUrl: `${SMART_CRM_SITE}/legal/msa-eula-eannex.html`, eulaBody: "",
+    governing: "Use of {{product}} is governed by the Hans Infomatic E-Annex Ultra Master Services Agreement and End-User Licence Agreement (MSA & EULA). The accepted quotation serves as the Order Form under it.",
     tc: EANNEX_TC,
   },
   {
@@ -173,13 +174,13 @@ export function pickBillingStructure(flags = {}) {
 }
 
 // Built-in values replaced since: a saved set that still holds the old value
-// takes the new one (the AMS set linked to the iCAFFE MSA until 9 Dec 2026).
+// takes the new one (the AMS set linked to the iCAFFE MSA until 9 Dec 2026, E-Annex until 10 Dec 2026).
 const SUPERSEDED = {
   ams: {
     eulaTitle: "Hans Infomatic Master Services Agreement & EULA",
     eulaUrl: `${SMART_CRM_SITE}/legal/msa-eula-icaffe.html`,
     governing: "The {{product}} services are provided under the Hans Infomatic Master Services Agreement (MSA). The accepted quotation serves as the Order Form under it.",
-    // The terms printed until 9 Dec 2026 (from the GMR Airport AMS quotation, Jul 2025).
+    // The terms printed until 9 Dec 2026 (from an AMS quotation of Jul 2025).
     tc: [
       "Billing. Usage charges are billed on the 1st day of each month, on the actual volume filed in the previous month.",
       "Escalation. Rates escalate by 10% every year.",
@@ -191,6 +192,23 @@ const SUPERSEDED = {
       "Liability. {{company}} is not liable for indirect, incidental or consequential loss, including loss of profit, business or data. Liability, if any, is limited to the total value of the quoted services, except for gross negligence or wilful misconduct.",
       "Data retention. Transactional records are kept as per the standard policy or the master agreement; extended retention can be agreed in the final agreement.",
       "Validity. This quotation is valid until {{validUntil}}; after that the rates may be renegotiated. Once accepted, the rates are firm for the contract period under normal business conditions, subject to the yearly escalation.",
+    ].join("\n"),
+  },
+  eannex: {
+    eulaTitle: "Hans Infomatic Master Services Agreement & EULA",
+    eulaUrl: `${SMART_CRM_SITE}/legal/msa-eula-icaffe.html`,
+    governing: "Use of {{product}} is governed by the Hans Infomatic Master Services Agreement and End-User Licence Agreement (MSA & EULA). The accepted quotation serves as the Order Form under it.",
+    // The terms printed until 10 Dec 2026.
+    tc: [
+  "Licence. Each licence is for one location (branch), for up to 1+4 users, as quoted. It is non-exclusive and non-transferable; moving it to another machine or location is a reinstallation, charged as per the rate list.",
+  "Intellectual property. {{product}}, including any customisation, remains the property of {{company}}",
+  "AMC. From contract year 2 (year 1 is under warranty), the AMC is billed annually in advance for each location, with the yearly increase (GRI) shown in this quotation. Support and software updates are provided while the AMC is paid.",
+  "Your data. Your data is stored on your own machines and stays yours. Please keep regular backups; {{company}} is not liable for data lost from your machines.",
+  "DSC and ICEGATE. You provide the DSC of your authorised person, registered at ICEGATE. Filing, acknowledgement and approval of shipping bills and bills of entry are subject to ICEGATE.",
+  "Customs data. Customs codes, tariffs and rates in the software are maintained with care, but please cross-check them against official notifications. {{company}} is not liable for loss caused by errors in such data.",
+  "Confidentiality. The contents of this quotation are confidential and may not be shared with third parties without written consent.",
+  "Continuity. If AMC fees remain unpaid, support and updates stop. {{company}} is not liable for business loss arising from this.",
+  "Validity. This quotation is valid until {{validUntil}}. Disputes are subject to the jurisdiction of the courts of Delhi, India.",
     ].join("\n"),
   },
 };
