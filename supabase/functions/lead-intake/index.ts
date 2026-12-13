@@ -38,6 +38,8 @@
 //   LEAD_INTAKE_TOKEN     required — long random string, shared with Netlify
 //   LEAD_INTAKE_TOKEN_ORBISONE  optional — separate token for the OrbisOne website,
 //                         so either site's token can be replaced without the other
+//   LEAD_INTAKE_TOKEN_WESECURE  optional — separate token for the WeSecure website (wesecure.biz,
+//                         netlify/functions/submission-created.js in shivbratabose-ux/wesecure-website)
 //   INTAKE_DEFAULT_OWNER  optional — users.id that gets leads nothing else routes
 //   INTAKE_ALERT_TO       optional — e-mail address alerted when a lead has no owner
 //   The owner alert uses the Graph mail settings in ../_shared/graphMail.ts. With
@@ -74,7 +76,8 @@ const likeExact = (s: string) => s.replace(/[\\%_]/g, (m) => "\\" + m);
 serve(async (req) => {
   if (req.method !== "POST") return json({ error: "POST only" }, 405);
 
-  const tokens = [Deno.env.get("LEAD_INTAKE_TOKEN"), Deno.env.get("LEAD_INTAKE_TOKEN_ORBISONE")]
+  const tokens = [Deno.env.get("LEAD_INTAKE_TOKEN"), Deno.env.get("LEAD_INTAKE_TOKEN_ORBISONE"),
+    Deno.env.get("LEAD_INTAKE_TOKEN_WESECURE")]
     .filter((t): t is string => (t || "").length >= 24);
   if (!tokens.length) return json({ error: "Intake not configured" }, 503);
   const bearer = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
