@@ -7,9 +7,11 @@
 //   - one normalised result shape  { ok, result, error, usage }
 //   - graceful dev fallback when Supabase isn't configured
 //
-// SECURITY: this file NEVER sees the Anthropic API key. The key lives only as
-// a server secret consumed by the edge function. We only send the user's
-// Supabase JWT + the data to analyse.
+// SECURITY: this file never receives an API key. Keys live server-side: the
+// ANTHROPIC_API_KEY secret, or AI accounts an admin adds in AI Settings
+// (public.ai_accounts, readable only by the edge function). A key typed into
+// AI Settings is sent once to the edge function over HTTPS and is never
+// returned; the browser only ever sees the label and the last 4 characters.
 //
 // HUMAN-IN-THE-LOOP: every helper returns a suggestion object for the UI to
 // display. Nothing here writes to the CRM or takes any action — the calling
@@ -111,9 +113,29 @@ export async function getAiStatus() {
   return invokeAi({ action: "status" });
 }
 
+// ── AI accounts (admin / md / director; the server checks the role) ──
+// Development only: window.__aiAccountsMock(action, body) lets AI Settings be
+// tried in local test mode, which has no edge function.
+function accountsCall(body) {
+  const mock = import.meta.env.DEV && typeof window !== "undefined" && window.__aiAccountsMock;
+  return mock ? mock(body.action, body) : invokeAi(body);
+}
+/** { ok, result: { accounts: [{id,label,provider,keyHint,createdBy,updatedAt}], secretConfigured } } */
+export const aiListAccounts = () => accountsCall({ action: "listAccounts" });
+/** Add (no id) or rename / replace the key of (id) an account. The key is checked live before saving. */
+export const aiSaveAccount = ({ id, label, provider = "anthropic", apiKey }) => accountsCall({ action: "saveAccount", id, label, provider, apiKey });
+export const aiDeleteAccount = (id) => accountsCall({ action: "deleteAccount", id });
+/** Check a saved key still works; id "" checks the server secret. */
+export const aiTestAccount = (id) => accountsCall({ action: "testAccount", id });
+
 /** Generic feature runner. `feature` must match an edge-function feature. */
 export async function runAiFeature(feature, { payload, pdfBase64, imageBase64, imageMediaType, model } = {}) {
   return invokeAi({ action: "run", feature, payload, pdfBase64, imageBase64, imageMediaType, model });
+}
+
+/** Targets Assistant: chat history + context → { reply, changes[] } (nothing is saved). */
+export function aiTargetsAssistant({ messages, context }) {
+  return invokeAi({ action: "run", feature: "targetsAssistant", messages, context });
 }
 
 /**
@@ -121,11 +143,6 @@ export async function runAiFeature(feature, { payload, pdfBase64, imageBase64, i
  * `context` = { catalogue, opportunities, segments, currencies, billingFrequencies, approvalLimitPct },
  * `draft` = the current draft. Resolves { ok, result: { reply, missing, ready, draft } }.
  */
-/** Targets Assistant: chat history + context → { reply, changes[] } (nothing is saved). */
-export function aiTargetsAssistant({ messages, context }) {
-  return invokeAi({ action: "run", feature: "targetsAssistant", messages, context });
-}
-
 export function aiQuoteAssistant({ messages, context, draft }) {
   return invokeAi({ action: "run", feature: "quoteAssistant", messages, context, draft });
 }

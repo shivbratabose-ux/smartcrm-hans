@@ -1,15 +1,17 @@
 import { useState, useEffect } from "react";
-import { Sparkles, KeyRound, CheckCircle2, AlertTriangle, Loader2, RefreshCw } from "lucide-react";
+import { Sparkles, KeyRound, CheckCircle2, AlertTriangle, Loader2, RefreshCw, Plus, Trash2, X } from "lucide-react";
 import { INIT_USERS } from "../data/constants";
-import { DEFAULT_AI_CONFIG, AI_MODELS, AI_FEATURES, getAiStatus } from "../utils/ai";
+import { DEFAULT_AI_CONFIG, AI_MODELS, AI_FEATURES, getAiStatus, aiListAccounts, aiSaveAccount, aiDeleteAccount, aiTestAccount } from "../utils/ai";
 
 // ═══════════════════════════════════════════════════════════════════
 // AI SETTINGS — admin panel for the optional Claude-powered assistant
 // ═══════════════════════════════════════════════════════════════════
-// OFF by default. The API key is NEVER entered or stored here — it lives only
-// as the server-side ANTHROPIC_API_KEY secret consumed by the ai-claude edge
-// function. This panel only flips non-secret feature flags (enable, model,
-// per-feature) and reports whether the server key is configured.
+// OFF by default. API keys come from AI accounts added here (stored in
+// public.ai_accounts, which only the ai-claude edge function can read) or the
+// server-side ANTHROPIC_API_KEY secret. A key typed here goes once to the
+// edge function and is never shown again — only its last 4 characters.
+// Which account each feature uses is non-secret config (accountId,
+// featureAccounts) saved with the other flags.
 //
 // Gated to admin / md / director (the same approval tier used elsewhere).
 
@@ -64,7 +66,60 @@ export default function AiSettings({ aiConfig, onSave, currentUser, orgUsers }) 
     setChecking(false);
   };
 
-  useEffect(() => { if (isAdmin) checkStatus(); /* eslint-disable-next-line */ }, []);
+  useEffect(() => { if (isAdmin) { checkStatus(); loadAccounts(); } /* eslint-disable-next-line */ }, []);
+
+  // ── AI accounts ──
+  const [accounts, setAccounts] = useState(null);     // null = not loaded
+  const [accErr, setAccErr] = useState("");
+  const [secretSet, setSecretSet] = useState(undefined);
+  const [form, setForm] = useState(null);             // null | { id?, label, apiKey }
+  const [accBusy, setAccBusy] = useState("");          // "" | "save" | account id
+  const [accMsg, setAccMsg] = useState({});           // { [id]: { ok, text } }
+  const [confirmDel, setConfirmDel] = useState("");
+
+  const loadAccounts = async () => {
+    const res = await aiListAccounts();
+    if (res?.ok) { setAccounts(res.result?.accounts || []); setSecretSet(res.result?.secretConfigured); setAccErr(""); }
+    else { setAccounts([]); setAccErr(res?.error || "Couldn't load AI accounts."); }
+  };
+  const saveAccount = async () => {
+    if (!form) return;
+    setAccBusy("save"); setAccErr("");
+    const res = await aiSaveAccount({ id: form.id, label: form.label, apiKey: form.apiKey });
+    setAccBusy("");
+    if (!res?.ok) { setAccErr(res?.error || "Couldn't save the account."); return; }
+    const acc = res.result?.account;
+    setForm(null);
+    await loadAccounts();
+    // The first account becomes the default when nothing else is set up.
+    if (acc && !form.id && !cfg.accountId && secretSet === false) await persist({ ...cfg, accountId: acc.id });
+    if (acc) setAccMsg(m => ({ ...m, [acc.id]: { ok: true, text: form.apiKey ? "Key checked and saved." : "Saved." } }));
+    checkStatus();
+  };
+  const testAccount = async (id) => {
+    setAccBusy(id || "secret");
+    const res = await aiTestAccount(id);
+    setAccBusy("");
+    setAccMsg(m => ({ ...m, [id || "secret"]: res?.ok ? { ok: true, text: "Works." } : { ok: false, text: res?.error || "Didn't work." } }));
+  };
+  const deleteAccount = async (id) => {
+    setConfirmDel(""); setAccBusy(id);
+    const res = await aiDeleteAccount(id);
+    setAccBusy("");
+    if (!res?.ok) { setAccErr(res?.error || "Couldn't delete the account."); return; }
+    // Features pointing at it go back to the default.
+    const fa = Object.fromEntries(Object.entries(cfg.featureAccounts || {}).filter(([, v]) => v !== id));
+    if (cfg.accountId === id || Object.keys(fa).length !== Object.keys(cfg.featureAccounts || {}).length) {
+      await persist({ ...cfg, accountId: cfg.accountId === id ? "" : cfg.accountId, featureAccounts: fa });
+    }
+    await loadAccounts(); checkStatus();
+  };
+  const setDefaultAccount = (id) => persist({ ...cfg, accountId: id });
+  const setFeatureAccount = (key, id) => {
+    const fa = { ...(cfg.featureAccounts || {}) };
+    if (id) fa[key] = id; else delete fa[key];
+    persist({ ...cfg, featureAccounts: fa });
+  };
 
   const persist = async (next) => {
     setCfg(next);
@@ -111,18 +166,97 @@ export default function AiSettings({ aiConfig, onSave, currentUser, orgUsers }) 
 
       <div style={{ display: "grid", gap: 16, maxWidth: 760 }}>
 
-        {/* ── Server key status ─────────────────────────────────── */}
+        {/* ── AI accounts (API keys) ───────────────────────────── */}
         <div className="card" style={{ padding: 18 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 10, fontWeight: 600 }}>
-            <KeyRound size={16} /> Anthropic API key (server-side)
+            <KeyRound size={16} /> AI accounts (API keys)
+            {form === null && (
+              <button className="btn btn-sm btn-primary" style={{ marginLeft: "auto" }} onClick={() => { setForm({ label: "", apiKey: "" }); setAccErr(""); }}>
+                <Plus size={13} /> Add account
+              </button>
+            )}
           </div>
-          <p style={{ margin: "8px 0 0", color: "var(--muted,#667)", fontSize: 13 }}>
-            For security the API key is <strong>never entered or stored in the app</strong>. It lives only as a
-            server secret on Supabase. An admin sets it once from a terminal:
+          <p style={{ margin: "8px 0 10px", color: "var(--muted,#667)", fontSize: 13 }}>
+            Add the company&apos;s Claude API key, or several (for example a separate key for a pilot team), and choose which one each
+            feature uses. Keys are kept on the server: only an Admin, MD or Director can add, replace or delete them, and after saving
+            only the last 4 characters are shown. Claude (Anthropic) keys are supported.
           </p>
-          <pre style={{ background: "#0d1117", color: "#e6edf3", padding: "10px 12px", borderRadius: 8, fontSize: 12, overflowX: "auto", margin: "8px 0" }}>{`supabase secrets set ANTHROPIC_API_KEY=sk-ant-...
-supabase functions deploy ai-claude`}</pre>
-          <div style={{ marginTop: 6, fontSize: 13 }}>
+
+          {form && (
+            <div style={{ border: "1px solid var(--border,#e2e8f0)", borderRadius: 10, padding: 12, marginBottom: 12, background: "var(--s1,#F8FAFC)" }}>
+              <div style={{ display: "flex", alignItems: "center", marginBottom: 8, fontWeight: 600, fontSize: 13 }}>
+                {form.id ? "Change account" : "New account"}
+                <button className="icon-btn" style={{ marginLeft: "auto" }} title="Cancel" onClick={() => setForm(null)}><X size={14} /></button>
+              </div>
+              <div className="form-row">
+                <div className="form-group"><label>Name</label>
+                  <input className="inp" value={form.label} maxLength={60} placeholder="e.g. Company Claude" aria-label="Account name"
+                    onChange={e => setForm(f => ({ ...f, label: e.target.value }))} />
+                </div>
+                <div className="form-group"><label>Provider</label>
+                  <select className="inp" value="anthropic" disabled aria-label="Provider"><option value="anthropic">Claude (Anthropic)</option></select>
+                </div>
+              </div>
+              <div className="form-group"><label>{form.id ? "New API key (leave empty to keep the current one)" : "API key"}</label>
+                <input className="inp" type="password" autoComplete="off" spellCheck={false} value={form.apiKey} aria-label="API key"
+                  placeholder="sk-ant-..." onChange={e => setForm(f => ({ ...f, apiKey: e.target.value }))} />
+                <div style={{ fontSize: 12, color: "var(--muted,#667)", marginTop: 4 }}>
+                  Create a key in the Claude Console (platform.claude.com → API keys). It is checked with Anthropic before it is saved.
+                </div>
+              </div>
+              <button className="btn btn-primary" disabled={accBusy === "save" || !form.label.trim() || (!form.id && !form.apiKey.trim())} onClick={saveAccount}>
+                {accBusy === "save" ? <Loader2 size={14} className="spin" /> : <CheckCircle2 size={14} />} {form.apiKey.trim() ? "Check key and save" : "Save"}
+              </button>
+            </div>
+          )}
+
+          {accErr && (
+            <div style={{ color: "var(--danger,#c0392b)", display: "flex", gap: 6, alignItems: "center", fontSize: 13, marginBottom: 10 }}>
+              <AlertTriangle size={14} /> {accErr}
+            </div>
+          )}
+
+          {accounts === null ? (
+            <div style={{ color: "var(--muted,#667)", fontSize: 13, display: "flex", gap: 6, alignItems: "center" }}><Loader2 size={14} className="spin" /> Loading accounts…</div>
+          ) : (
+            <table className="tbl" style={{ fontSize: 13 }}>
+              <thead><tr><th>Default</th><th>Account</th><th>Key</th><th></th></tr></thead>
+              <tbody>
+                {accounts.map(a => (
+                  <tr key={a.id}>
+                    <td><input type="radio" name="ai-default-account" aria-label={`Use ${a.label} by default`} checked={cfg.accountId === a.id} disabled={saving} onChange={() => setDefaultAccount(a.id)} /></td>
+                    <td>
+                      <div style={{ fontWeight: 600 }}>{a.label}</div>
+                      <div style={{ fontSize: 12, color: "var(--muted,#667)" }}>Claude (Anthropic){a.createdBy ? ` · added by ${a.createdBy}` : ""}</div>
+                      {accMsg[a.id] && <div style={{ fontSize: 12, color: accMsg[a.id].ok ? "var(--brand,#1B6B5A)" : "var(--danger,#c0392b)" }}>{accMsg[a.id].text}</div>}
+                    </td>
+                    <td style={{ fontFamily: "monospace" }}>{a.keyHint}</td>
+                    <td style={{ whiteSpace: "nowrap", textAlign: "right" }}>
+                      <button className="btn btn-sm" disabled={!!accBusy} onClick={() => testAccount(a.id)}>{accBusy === a.id ? <Loader2 size={13} className="spin" /> : null}Test</button>{" "}
+                      <button className="btn btn-sm" disabled={!!accBusy} onClick={() => { setForm({ id: a.id, label: a.label, apiKey: "" }); setAccErr(""); }}>Change</button>{" "}
+                      {confirmDel === a.id
+                        ? <button className="btn btn-sm" style={{ color: "var(--danger,#c0392b)" }} onClick={() => deleteAccount(a.id)}>Confirm delete</button>
+                        : <button className="icon-btn" title={`Delete ${a.label}`} aria-label={`Delete ${a.label}`} disabled={!!accBusy} onClick={() => setConfirmDel(a.id)}><Trash2 size={14} /></button>}
+                    </td>
+                  </tr>
+                ))}
+                <tr>
+                  <td><input type="radio" name="ai-default-account" aria-label="Use the server secret by default" checked={!cfg.accountId} disabled={saving} onChange={() => setDefaultAccount("")} /></td>
+                  <td>
+                    <div style={{ fontWeight: 600 }}>Server secret</div>
+                    <div style={{ fontSize: 12, color: "var(--muted,#667)" }}>ANTHROPIC_API_KEY on Supabase, set from a terminal</div>
+                    {accMsg.secret && <div style={{ fontSize: 12, color: accMsg.secret.ok ? "var(--brand,#1B6B5A)" : "var(--danger,#c0392b)" }}>{accMsg.secret.text}</div>}
+                  </td>
+                  <td style={{ fontSize: 12, color: "var(--muted,#667)" }}>{secretSet === true ? "set" : secretSet === false ? "not set" : "—"}</td>
+                  <td style={{ textAlign: "right" }}>
+                    {secretSet && <button className="btn btn-sm" disabled={!!accBusy} onClick={() => testAccount("")}>{accBusy === "secret" ? <Loader2 size={13} className="spin" /> : null}Test</button>}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          )}
+
+          <div style={{ marginTop: 10, fontSize: 13 }}>
             {checking ? (
               <span style={{ color: "var(--muted,#667)", display: "inline-flex", gap: 6, alignItems: "center" }}>
                 <Loader2 size={14} className="spin" /> Checking server…
@@ -133,16 +267,25 @@ supabase functions deploy ai-claude`}</pre>
               </span>
             ) : keyConfigured === true ? (
               <span style={{ color: "var(--brand,#1B6B5A)", display: "inline-flex", gap: 6, alignItems: "center" }}>
-                <CheckCircle2 size={14} /> API key is configured on the server.
+                <CheckCircle2 size={14} /> {status?.keySource === "account" ? `AI calls use the account “${status.accountLabel}” unless a feature below picks another.` : "AI calls use the server secret unless a feature below picks an account."}
               </span>
             ) : keyConfigured === false ? (
               <span style={{ color: "var(--warn,#b7791f)", display: "inline-flex", gap: 6, alignItems: "center" }}>
-                <AlertTriangle size={14} /> No API key set yet. AI calls will fail until you run the commands above.
+                <AlertTriangle size={14} /> No API key yet. Add an account above; AI calls fail until there is one.
               </span>
             ) : (
-              <span style={{ color: "var(--muted,#667)" }}>Click “Check status” to verify the server key.</span>
+              <span style={{ color: "var(--muted,#667)" }}>Click “Check status” to verify the key.</span>
             )}
           </div>
+          <details style={{ marginTop: 8, fontSize: 12.5, color: "var(--muted,#667)" }}>
+            <summary style={{ cursor: "pointer" }}>Keep the key out of the database instead</summary>
+            <p style={{ margin: "6px 0" }}>
+              The most locked-down option is a Supabase server secret: no account rows, and the key never passes through the CRM.
+              Choose “Server secret” as the default above and set it from a terminal:
+            </p>
+            <pre style={{ background: "#0d1117", color: "#e6edf3", padding: "10px 12px", borderRadius: 8, fontSize: 12, overflowX: "auto", margin: 0 }}>{`supabase secrets set ANTHROPIC_API_KEY=sk-ant-...
+supabase functions deploy ai-claude`}</pre>
+          </details>
         </div>
 
         {/* ── Master switch ─────────────────────────────────────── */}
@@ -174,7 +317,17 @@ supabase functions deploy ai-claude`}</pre>
                   <div style={{ fontWeight: 500 }}>{f.label}</div>
                   <div style={{ fontSize: 12.5, color: "var(--muted,#667)", marginTop: 2 }}>{f.desc}</div>
                 </div>
-                <Switch on={cfg.features?.[f.key] !== false} onChange={v => setFeature(f.key, v)} disabled={!cfg.enabled || saving} />
+                <div style={{ display: "flex", alignItems: "center", gap: 10, flexShrink: 0 }}>
+                  {accounts?.length > 0 && (
+                    <select className="inp" style={{ width: 170, fontSize: 12.5 }} aria-label={`Account for ${f.label}`}
+                      value={cfg.featureAccounts?.[f.key] || ""} disabled={!cfg.enabled || saving}
+                      onChange={e => setFeatureAccount(f.key, e.target.value)}>
+                      <option value="">Default account</option>
+                      {accounts.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}
+                    </select>
+                  )}
+                  <Switch on={cfg.features?.[f.key] !== false} onChange={v => setFeature(f.key, v)} disabled={!cfg.enabled || saving} />
+                </div>
               </div>
             ))}
           </div>
