@@ -29,7 +29,12 @@
 //     AND the requested feature's flag is true. The toggle is off by default.
 //
 // Required server secret:
-//   ANTHROPIC_API_KEY   — Anthropic key (sk-ant-...). Set via:
+//   AI accounts         — keys an admin adds in AI Settings, stored in
+//                         public.ai_accounts (supabase/ai_accounts_v1.sql),
+//                         readable only here via the service role. Which
+//                         account a feature uses: ai_config.accountId /
+//                         featureAccounts (see accounts.js).
+//   ANTHROPIC_API_KEY   — fallback when no account is chosen. Set via:
 //                         supabase secrets set ANTHROPIC_API_KEY=sk-ant-...
 //
 // Auto-injected by Supabase:
@@ -47,6 +52,10 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 // all available. The JS SDK forwards the request body to /v1/messages, so
 // newer request fields are sent through regardless of typed surface.
 import Anthropic from "https://esm.sh/@anthropic-ai/sdk";
+// AI accounts (keys an admin adds in AI Settings) — shared with the Node tests.
+import {
+  accountIdsFor, resolveKey, checkKey, publicAccount, cleanLabel, ACCOUNT_ADMIN_ROLES,
+} from "./accounts.js";
 
 
 // Service-caller check that survives both key regimes. On new-API-key
@@ -544,7 +553,8 @@ serve(async (req) => {
     const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
     const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
     const SERVICE_ROLE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-    const ANTHROPIC_API_KEY = Deno.env.get("ANTHROPIC_API_KEY");
+    // Fallback key when no AI account is chosen in AI Settings.
+    const ENV_KEY = Deno.env.get("ANTHROPIC_API_KEY") || "";
 
     // 1. Verify the caller is an active CRM user (same as send-email).
     const authHeader = req.headers.get("Authorization") || "";
@@ -591,41 +601,130 @@ serve(async (req) => {
     const body = await req.json().catch(() => ({}));
     const action: string = body.action || "run";
 
+    // Which key a feature uses: its AI account, the default account, or the
+    // ANTHROPIC_API_KEY secret (see accounts.js). Keys never leave the server.
+    const keyFor = async (feature: string) => {
+      const ids = accountIdsFor(aiConfig, feature);
+      let rows: any[] = [];
+      if (ids.length) {
+        const { data } = await admin.from("ai_accounts").select("id, label, provider, api_key").in("id", ids);
+        rows = data || [];
+      }
+      return resolveKey(aiConfig, feature, rows, ENV_KEY);
+    };
+
     // ── status: lets the AI Settings panel report config health without
     //    ever exposing the key. Returns whether the key secret is present
     //    and what model/enable state the org has.
     if (action === "status") {
+      const k = await keyFor("");
       return json({
         ok: true,
-        keyConfigured: !!ANTHROPIC_API_KEY,
+        keyConfigured: !!k.apiKey,
+        keySource: k.source,            // "account" | "secret" | "none"
+        accountLabel: k.label,
+        secretConfigured: !!ENV_KEY,
         enabled: aiEnabled,
         model: configuredModel,
         features: aiConfig?.features || {},
       });
     }
 
+    // ── AI accounts: admin-only key management. The key is write-only:
+    //    nothing here ever returns it, only label / provider / last 4.
+    if (["listAccounts", "saveAccount", "deleteAccount", "testAccount"].includes(action)) {
+      if (callerProfile.role === "service" || !ACCOUNT_ADMIN_ROLES.includes(callerProfile.role)) {
+        return json({ error: "Only an Admin, MD or Director can manage AI accounts." }, 403);
+      }
+      const table = () => admin.from("ai_accounts");
+      const missingTable = (e: any) => e && /ai_accounts/.test(String(e.message || "")) && /exist|schema cache/i.test(String(e.message || ""));
+      const tableHint = "The ai_accounts table is missing. Run supabase/ai_accounts_v1.sql first.";
+      // A free models call: proves the key works without spending tokens.
+      const liveCheck = async (apiKey: string) => {
+        try {
+          await new Anthropic({ apiKey }).models.retrieve("claude-haiku-4-5");
+          return "";
+        } catch (e) {
+          const st = (e as any)?.status;
+          return st === 401 ? "Anthropic rejected this key (401). Check it was copied in full and is not revoked."
+            : st === 403 ? "This key is not allowed to use the API (403)."
+            : `Could not check the key: ${(e as Error).message}`;
+        }
+      };
+
+      if (action === "listAccounts") {
+        const { data, error } = await table().select("id, label, provider, key_last4, created_by, created_at, updated_at").order("created_at");
+        if (error) return json({ error: missingTable(error) ? tableHint : error.message }, missingTable(error) ? 503 : 500);
+        return json({ ok: true, result: { accounts: (data || []).map(publicAccount), secretConfigured: !!ENV_KEY } });
+      }
+
+      if (action === "saveAccount") {
+        const id = String(body.id || "");
+        const label = cleanLabel(body.label);
+        const provider = String(body.provider || "anthropic");
+        const apiKey = String(body.apiKey || "").trim();
+        if (!label) return json({ error: "Give the account a name, e.g. \"Company Claude\"." }, 400);
+        if (!id && !apiKey) return json({ error: "Paste the API key." }, 400);
+        const patch: any = { label, updated_at: new Date().toISOString() };
+        if (apiKey) {
+          const bad = checkKey(provider, apiKey);
+          if (bad) return json({ error: bad }, 400);
+          const live = await liveCheck(apiKey);
+          if (live) return json({ error: live }, 400);
+          Object.assign(patch, { api_key: apiKey, key_last4: apiKey.slice(-4), provider });
+        }
+        const q = id
+          ? table().update(patch).eq("id", id)
+          : table().insert({ ...patch, created_by: callerProfile.name || callerProfile.id });
+        const { data, error } = await q.select("id, label, provider, key_last4, created_by, created_at, updated_at").single();
+        if (error) return json({ error: missingTable(error) ? tableHint : error.message }, missingTable(error) ? 503 : 500);
+        return json({ ok: true, result: { account: publicAccount(data) } });
+      }
+
+      if (action === "deleteAccount") {
+        const id = String(body.id || "");
+        if (!id) return json({ error: "Which account?" }, 400);
+        const { error } = await table().delete().eq("id", id);
+        if (error) return json({ error: missingTable(error) ? tableHint : error.message }, missingTable(error) ? 503 : 500);
+        return json({ ok: true, result: { deleted: id } });
+      }
+
+      // testAccount: re-check a saved key (or the server secret when id is "").
+      const id = String(body.id || "");
+      let apiKey = ENV_KEY;
+      if (id) {
+        const { data, error } = await table().select("api_key").eq("id", id).maybeSingle();
+        if (error) return json({ error: missingTable(error) ? tableHint : error.message }, missingTable(error) ? 503 : 500);
+        apiKey = data?.api_key || "";
+      }
+      if (!apiKey) return json({ error: id ? "That account no longer exists." : "No ANTHROPIC_API_KEY secret is set on the server." }, 404);
+      const live = await liveCheck(apiKey);
+      return live ? json({ error: live }, 400) : json({ ok: true, result: { works: true } });
+    }
+
     // ── run: actually call Claude for a feature.
     if (action !== "run") return json({ error: `Unknown action: ${action}` }, 400);
 
-    if (!ANTHROPIC_API_KEY) {
-      return json({ error: "AI is not configured: ANTHROPIC_API_KEY secret is not set on the server.", keyConfigured: false }, 503);
-    }
     if (!aiEnabled) {
       return json({ error: "AI features are turned off. An administrator can enable them in AI Settings." }, 403);
     }
 
     const feature: string = body.feature;
+    const key = await keyFor(FEATURE_FLAG[feature] || feature);
+    if (!key.apiKey) {
+      return json({ error: "AI is not configured: add an AI account in AI Settings, or set the ANTHROPIC_API_KEY secret on the server.", keyConfigured: false }, 503);
+    }
     if (feature === "quoteAssistant") {
       if (aiConfig?.features?.quoteAssistant === false) {
         return json({ error: 'The "quoteAssistant" AI feature is disabled by an administrator.' }, 403);
       }
-      return await runQuoteAssistant(new Anthropic({ apiKey: ANTHROPIC_API_KEY }), body, callerProfile);
+      return await runQuoteAssistant(new Anthropic({ apiKey: key.apiKey }), body, callerProfile);
     }
     if (feature === "targetsAssistant") {
       if (aiConfig?.features?.targetsAssistant === false) {
         return json({ error: 'The "targetsAssistant" AI feature is disabled by an administrator.' }, 403);
       }
-      return await runTargetsAssistant(new Anthropic({ apiKey: ANTHROPIC_API_KEY }), body, callerProfile);
+      return await runTargetsAssistant(new Anthropic({ apiKey: key.apiKey }), body, callerProfile);
     }
     if (!feature || !FEATURE_SYSTEM[feature]) {
       return json({ error: `Unknown or missing feature: ${feature}` }, 400);
@@ -673,7 +772,7 @@ serve(async (req) => {
         : `Here is the data to analyse (JSON):\n\n${payloadText}`,
     });
 
-    const anthropic = new Anthropic({ apiKey: ANTHROPIC_API_KEY });
+    const anthropic = new Anthropic({ apiKey: key.apiKey });
 
     // System prompt is static per feature → cache it (prefix match).
     const system = [
