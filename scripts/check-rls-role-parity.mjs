@@ -8,7 +8,7 @@
 // true for every GLOBAL_ROLES member. The client showed the buttons, the
 // database refused the write, and the row vanished on reload.
 //
-// Static analysis only — it reads supabase/*.sql and src/utils/helpers.jsx.
+// Static analysis only — it reads supabase/*.sql and src/utils/scope.js.
 // It cannot see which migrations were actually applied, so it asks a
 // deliberately weak question per policy NAME: does ANY definition of this
 // policy grant the role? A "no" means no migration ever fixed it.
@@ -20,11 +20,16 @@ import { dirname, join } from "node:path";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
-// Roles the client treats as global writers (helpers.jsx GLOBAL_ROLES).
-// Read from source so the two can't drift apart silently.
-const helpers = readFileSync(join(root, "src/utils/helpers.jsx"), "utf8");
-const globalRoles = (/export const GLOBAL_ROLES = \[([^\]]*)\]/.exec(helpers)?.[1] || "")
-  .split(",").map(s => s.trim().replace(/^["']|["']$/g, "")).filter(Boolean);
+// Roles the client treats as global writers: GLOBAL_ROLES, imported from the
+// module helpers.jsx re-exports (src/utils/scope.js), so the two can't drift
+// apart silently. An empty list would make this check pass while checking
+// nothing, so it stops instead.
+import { GLOBAL_ROLES } from "../src/utils/scope.js";
+const globalRoles = [...GLOBAL_ROLES];
+if (globalRoles.length === 0) {
+  console.error("check-rls-role-parity: GLOBAL_ROLES is empty — nothing to check. Has it moved?");
+  process.exit(1);
+}
 
 // Write policies that intentionally exclude a global role, with the reason.
 // Keep this list short and justified — it is the "we meant that" register.
