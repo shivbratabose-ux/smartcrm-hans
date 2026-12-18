@@ -191,6 +191,11 @@ export const CSS = `
   .btn-sec:hover { background:var(--s3); }
   .btn-blue { background:var(--blue); color:white; }
   .btn-blue:hover { background:var(--blue-t); }
+  /* A disabled button must look disabled: before this it kept full colour and a pointer. */
+  .btn:disabled, .btn:disabled:hover { opacity:.5; cursor:not-allowed; filter:grayscale(.3); }
+  .btn-primary:disabled:hover { background:var(--brand); }
+  .btn-sec:disabled:hover { background:var(--surface); }
+  .btn-blue:disabled:hover { background:var(--blue); }
   .btn-green { background:var(--green); color:white; }
   .btn-green:hover { background:var(--green-t); }
   .btn-danger { background:var(--red); color:white; }
