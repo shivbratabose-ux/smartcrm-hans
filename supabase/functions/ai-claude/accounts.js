@@ -9,8 +9,11 @@
 //   accountId        default account for every feature ("" = server secret)
 //   featureAccounts  { [feature]: accountId } per-feature override
 // Resolution order: feature override → default account → ANTHROPIC_API_KEY.
+// Providers: "anthropic" (Claude) and "gemini" (Google Gemini, see gemini.js).
+// The ANTHROPIC_API_KEY secret is always a Claude key.
 
-export const ACCOUNT_PROVIDERS = ["anthropic"];
+export const ACCOUNT_PROVIDERS = ["anthropic", "gemini"];
+export const PROVIDER_LABELS = { anthropic: "Claude (Anthropic)", gemini: "Google Gemini" };
 export const ACCOUNT_ADMIN_ROLES = ["admin", "md", "director"];
 
 /** Account ids to try for a feature, most specific first, no blanks or repeats. */
@@ -49,6 +52,13 @@ export function maskKey(key) {
 export function checkKey(provider, key) {
   const k = String(key || "").trim();
   if (!ACCOUNT_PROVIDERS.includes(provider)) return `Provider "${provider}" is not supported yet.`;
+  if (provider === "gemini") {
+    if (!k) return "Paste the API key.";
+    if (/\s/.test(k)) return "The key has spaces in it. Copy it again from Google AI Studio.";
+    if (/^sk-ant-/.test(k)) return 'That is a Claude key. Choose "Claude (Anthropic)" as the provider.';
+    if (k.length < 20) return "That key is too short. Copy it again from Google AI Studio.";
+    return ""; // the live check (a call to a paid-tier model) is the real test
+  }
   if (/\s/.test(k)) return "The key has spaces in it. Copy it again from the Claude Console.";
   if (!/^sk-ant-[A-Za-z0-9_-]{20,}$/.test(k)) return 'That does not look like an Anthropic API key (it starts with "sk-ant-").';
   return "";
