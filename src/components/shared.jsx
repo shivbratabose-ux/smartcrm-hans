@@ -1478,10 +1478,9 @@ export function LogCallModal({ onClose, onSave, accounts, contacts, opps, orgUse
           </select>
         </div>
         <div className="form-group"><label>Opportunity</label>
-          <select value={form.oppId} onChange={e => set("oppId", e.target.value)}>
-            <option value="">-- None --</option>
-            {filteredOpps.map(o => <option key={o.id} value={o.id}>{o.title}</option>)}
-          </select>
+          <TypeaheadSelect value={form.oppId} onChange={id => set("oppId", id || "")}
+            options={filteredOpps.map(o => ({ value: o.id, label: o.title || o.oppNo || o.id, sub: [o.oppNo, o.stage].filter(Boolean).join(" · ") }))}
+            placeholder="Type to search deals… (optional)" maxResults={100} />
         </div>
       </div>
       <div className="form-row">
