@@ -359,3 +359,37 @@ export function planTargetUpdates(rows, targets, ctx) {
   }
   return out;
 }
+
+// ── AI chat proposals ────────────────────────────────────────────────
+/**
+ * Turn the Targets Assistant's proposed changes into rows for
+ * planTargetUpdates, so they go through exactly the same checks and preview
+ * as pasted lines. Nothing from the model is trusted: an unknown person,
+ * product, vertical or period, or a bad number, is an error on that row.
+ * A null number means "keep the current value".
+ * ctx: { users:[{id,name}], products:[{id}], verticals:[string] }
+ */
+export function aiChangesToRows(changes, ctx) {
+  const users = new Map((ctx.users || []).map((u) => [u.id, u]));
+  const products = new Set((ctx.products || []).map((p) => p.id));
+  const verticals = new Set(ctx.verticals || []);
+  return (Array.isArray(changes) ? changes : []).slice(0, 200).map((c, i) => {
+    const row = { line: i + 1, raw: String(c?.why || ""), errors: [], notes: c?.why ? [String(c.why)] : [] };
+    const uid = String(c?.userId || "");
+    if (users.has(uid)) row.userId = uid; else row.errors.push(`unknown person "${uid || "?"}"`);
+    const period = String(c?.period || "");
+    if (/^\d{4}-Q[1-4]$/.test(period)) row.period = period; else row.errors.push(`period "${period || "?"}" not understood`);
+    const product = !c?.product || c.product === "All" ? "All" : String(c.product);
+    if (product === "All" || products.has(product)) row.product = product; else row.errors.push(`unknown product "${product}"`);
+    const vertical = String(c?.vertical || "");
+    if (!vertical || verticals.has(vertical)) row.vertical = vertical; else row.errors.push(`unknown vertical "${vertical}"`);
+    for (const f of ["targetValue", "targetDeals", "targetCalls"]) {
+      const v = c?.[f];
+      if (v === null || v === undefined || v === "") continue;
+      const n = Number(v);
+      if (!Number.isFinite(n) || n < 0) { row.errors.push(`${f === "targetValue" ? "target" : f === "targetDeals" ? "deals" : "calls"} "${v}" is not a valid number`); continue; }
+      row[f] = f === "targetValue" ? Math.round(n * 100) / 100 : Math.round(n);
+    }
+    return row;
+  });
+}

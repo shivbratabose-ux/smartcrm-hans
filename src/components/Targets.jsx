@@ -1,10 +1,11 @@
-import { useState, useMemo, Fragment } from "react";
-import { Plus, Edit2, Trash2, Check, Download, Target, TrendingUp, TrendingDown, Users, Package, GitBranch, X, ClipboardPaste } from "lucide-react";
+import { useState, useMemo, useRef, Fragment } from "react";
+import { Plus, Edit2, Trash2, Check, Download, Target, TrendingUp, TrendingDown, Users, Package, GitBranch, X, ClipboardPaste, Sparkles, Send, RotateCcw, AlertTriangle } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, LabelList } from "recharts";
 import { PRODUCTS, PROD_MAP, TEAM, TEAM_MAP } from '../data/constants';
 import { BLANK_TARGET } from '../data/seed';
 import { fmt, uid, sanitizeObj, hasErrors, softDeleteById, today } from '../utils/helpers';
-import { parseTargetText, planTargetUpdates, validateTarget } from '../utils/targetPaste';
+import { parseTargetText, planTargetUpdates, validateTarget, aiChangesToRows } from '../utils/targetPaste';
+import { aiTargetsAssistant, isAiFeatureOn } from '../utils/ai';
 // Fiscal calendar + stage-kind helpers shared with My Performance — one
 // definition so the two dashboards can never disagree about quarters or
 // what "won" means.
@@ -77,7 +78,7 @@ const originOf = (opp, leadById) => {
   return "Direct Sales";
 };
 
-function Targets({ targets, setTargets, opps = [], callReports = [], leads = [], orgUsers = [], currentUser, canDelete, masters, canWrite = true }) {
+function Targets({ targets, setTargets, opps = [], callReports = [], leads = [], orgUsers = [], currentUser, canDelete, masters, canWrite = true, aiConfig }) {
   const [periodF, setPeriodF] = useState("All");
   // Product + line-manager filters: lets leadership see "iCAFFE targets for
   // Lalchand's team" rather than one flat list.
@@ -96,7 +97,9 @@ function Targets({ targets, setTargets, opps = [], callReports = [], leads = [],
   const [confirm, setConfirm] = useState(null);
   const [formErrors, setFormErrors] = useState({});
   // Paste / type box: update many targets at once (utils/targetPaste.js).
-  const [paste, setPaste] = useState(null);         // null = closed, else { text, period }
+  // mode "text" parses what was pasted/typed; mode "ai" chats with the
+  // Targets Assistant, whose proposed changes go through the same checks.
+  const [paste, setPaste] = useState(null);         // null = closed, else { mode, text, period, msgs, input, busy, err, aiChanges }
 
   // Live-user helpers (fall back to the static seed when orgUsers is empty).
   const userOpts = (orgUsers && orgUsers.length ? orgUsers.filter(u => u.active !== false) : TEAM);
@@ -664,12 +667,24 @@ function Targets({ targets, setTargets, opps = [], callReports = [], leads = [],
 
   // Paste box: parse → plan against ALL targets → preview → apply the valid rows.
   const curPeriod = periodOf(today);
+  const aiOn = isAiFeatureOn(aiConfig, "targetsAssistant");
+  // Each chat gets a number; a reply that arrives after the box was closed,
+  // reopened or started over belongs to an old chat and is dropped.
+  const chatSeq = useRef(0);
+  const openPaste = (mode) => { chatSeq.current += 1; setPaste({ mode, text: "", period: curPeriod, msgs: [], input: "", busy: false, err: "", aiChanges: [] }); };
   const pastePlan = useMemo(() => {
-    if (!paste || !paste.text.trim()) return [];
-    const rows = parseTargetText(paste.text, {
-      users: userOpts.map(u => ({ id: u.id, name: u.name, email: u.email })),
-      products: PRODUCTS, verticals, defaultPeriod: paste.period,
-    });
+    if (!paste) return [];
+    let rows;
+    if (paste.mode === "ai") {
+      if (!paste.aiChanges.length) return [];
+      rows = aiChangesToRows(paste.aiChanges, { users: userOpts, products: PRODUCTS, verticals });
+    } else {
+      if (!paste.text.trim()) return [];
+      rows = parseTargetText(paste.text, {
+        users: userOpts.map(u => ({ id: u.id, name: u.name, email: u.email })),
+        products: PRODUCTS, verticals, defaultPeriod: paste.period,
+      });
+    }
     let n = 0;
     return planTargetUpdates(rows, targets, { ...checkCtx, blank: BLANK_TARGET, newId: () => `tgt${uid()}${n++}` });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -680,7 +695,36 @@ function Targets({ targets, setTargets, opps = [], callReports = [], leads = [],
     const updates = new Map(pasteChanges.filter(r => r.status === "update").map(r => [r.after.id, sanitizeObj(r.after)]));
     const adds = pasteChanges.filter(r => r.status === "add").map(r => sanitizeObj(r.after));
     setTargets(p => [...p.map(t => updates.get(t.id) || t), ...adds]);
+    chatSeq.current += 1;
     setPaste(null);
+  };
+  // Ask AI: send the chat + what this user can see; nothing is saved until Apply.
+  const sendAi = async () => {
+    const text = (paste?.input || "").trim();
+    if (!text || paste.busy) return;
+    const msgs = [...paste.msgs, { role: "user", text }];
+    const seq = chatSeq.current;
+    setPaste(p => ({ ...p, msgs, input: "", busy: true, err: "" }));
+    const context = {
+      currentPeriod: curPeriod,
+      people: userOpts.map(u => ({ id: u.id, name: u.name, role: u.role || "", reportsTo: u.reportsTo || "" })),
+      products: PRODUCTS.map(p => ({ id: p.id, name: p.name })),
+      verticals,
+      targets: enriched.map(t => ({
+        userId: t.userId, period: t.period, product: t.product || "All", vertical: t.vertical || "",
+        targetValue: t.targetValue, targetDeals: t.targetDeals, targetCalls: t.targetCalls,
+        achievedValue: t.achievedValue, achievedDeals: t.achievedDeals, achievedCalls: t.achievedCalls,
+      })),
+    };
+    // Development only: window.__targetsAssistantMock lets the chat be tried without the AI service.
+    const call = (import.meta.env.DEV && typeof window !== "undefined" && window.__targetsAssistantMock) || aiTargetsAssistant;
+    let res;
+    try { res = await call({ messages: msgs, context }); } catch (e) { res = { ok: false, error: e?.message }; }
+    if (seq !== chatSeq.current) return;   // closed or started over meanwhile
+    setPaste(p => !p ? p : res?.ok
+      ? { ...p, busy: false, msgs: [...msgs, { role: "assistant", text: res.result?.reply || "Here are the changes." }],
+          aiChanges: Array.isArray(res.result?.changes) ? res.result.changes : [] }
+      : { ...p, busy: false, err: res?.error || "The assistant didn't answer. Please try again." });
   };
 
   const pctColor = (pct) => pct >= 100 ? "#22C55E" : pct >= 75 ? "#F59E0B" : pct >= 50 ? "#F97316" : "#EF4444";
@@ -702,7 +746,9 @@ function Targets({ targets, setTargets, opps = [], callReports = [], leads = [],
             { label: "Line Manager", accessor: t => managerOf(t.userId) },
             ...CSV_COLS.slice(1),
           ], "targets")}><Download size={14}/>Export</button>
-          {canWrite && <button className="btn btn-sec" onClick={() => setPaste({ text: "", period: curPeriod })}
+          {canWrite && aiOn && <button className="btn btn-sec" onClick={() => openPaste("ai")}
+            title="Describe target changes in a chat; check the preview, then Apply"><Sparkles size={14}/>Ask AI</button>}
+          {canWrite && <button className="btn btn-sec" onClick={() => openPaste("text")}
             title="Paste rows from Excel, or type targets one per line"><ClipboardPaste size={14}/>Paste or type</button>}
           {canWrite && <button className="btn btn-primary" onClick={() => openAdd()}><Plus size={14}/>Add Target</button>}
         </div>
@@ -1182,13 +1228,47 @@ function Targets({ targets, setTargets, opps = [], callReports = [], leads = [],
       </div>
 
       {paste && (
-        <Modal title="Update targets by paste or text" onClose={() => setPaste(null)} lg
+        <Modal title={paste.mode === "ai" ? "Update targets by chatting with AI" : "Update targets by paste or text"} onClose={() => { chatSeq.current += 1; setPaste(null); }} lg
           footer={<>
-            <button className="btn btn-sec" onClick={() => setPaste(null)}>Cancel</button>
+            <button className="btn btn-sec" onClick={() => { chatSeq.current += 1; setPaste(null); }}>Cancel</button>
             <button className="btn btn-primary" disabled={!pasteChanges.length} onClick={applyPaste}>
               <Check size={14}/>{pasteChanges.length ? `Apply ${pasteChanges.length} change${pasteChanges.length > 1 ? "s" : ""}` : "Apply"}
             </button>
           </>}>
+          {aiOn && (
+            <div style={{display:"flex",gap:6,marginBottom:10}}>
+              {[["text","Paste or type"],["ai","Ask AI"]].map(([m, label]) => (
+                <button key={m} className={`btn btn-sm ${paste.mode === m ? "btn-primary" : "btn-sec"}`}
+                  onClick={() => setPaste(p => ({ ...p, mode: m }))}>{m === "ai" ? <Sparkles size={13}/> : <ClipboardPaste size={13}/>}{label}</button>
+              ))}
+            </div>
+          )}
+          {paste.mode === "ai" ? (
+            <div style={{marginBottom:10}}>
+              <div style={{fontSize:12,color:"var(--text2)",lineHeight:1.55,marginBottom:8}}>
+                Describe the change, for example <i>"Q4 targets for my team: 10% more than their Q3 achievement"</i> or <i>"Split 60L equally across Manoj's team for Q4"</i>.
+                The assistant proposes the changes below; each is checked like the Add Target form, and nothing is saved until you press Apply.
+              </div>
+              <div style={{border:"1px solid var(--border)",borderRadius:10,background:"var(--s1, #F8FAFC)",padding:10,maxHeight:260,overflowY:"auto",display:"flex",flexDirection:"column",gap:8}}>
+                {paste.msgs.length === 0 && <div style={{fontSize:12.5,color:"var(--text3)"}}>Who and which period? Tell me the targets you want to set or change.</div>}
+                {paste.msgs.map((m, i) => (
+                  <div key={i} style={{alignSelf:m.role === "user" ? "flex-end" : "flex-start",maxWidth:"86%",whiteSpace:"pre-wrap",fontSize:12.5,lineHeight:1.45,
+                    background:m.role === "user" ? "#1B6B5A" : "#fff",color:m.role === "user" ? "#fff" : "var(--text)",border:m.role === "user" ? "none" : "1px solid var(--border)",borderRadius:10,padding:"7px 10px"}}>{m.text}</div>
+                ))}
+                {paste.busy && <div style={{fontSize:12,color:"var(--text3)"}}>Thinking…</div>}
+                {paste.err && <div style={{display:"flex",gap:6,color:"#B91C1C",fontSize:12}}><AlertTriangle size={14}/>{paste.err}</div>}
+              </div>
+              <div style={{display:"flex",gap:8,marginTop:8}}>
+                <textarea rows={2} value={paste.input} disabled={paste.busy} autoFocus aria-label="Message to the targets assistant"
+                  onChange={e => setPaste(p => ({ ...p, input: e.target.value }))}
+                  onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendAi(); } }}
+                  placeholder="e.g. Give Ravi 10% more than his Q3 achievement for Q4"
+                  style={{flex:1,resize:"none",padding:"8px 10px",border:"1.5px solid var(--border)",borderRadius:8,fontSize:12.5,fontFamily:"inherit"}}/>
+                <button className="btn btn-primary" disabled={paste.busy || !paste.input.trim()} onClick={sendAi} title="Send (Enter)"><Send size={14}/></button>
+                <button className="icon-btn" title="Start over" onClick={() => { chatSeq.current += 1; setPaste(p => ({ ...p, msgs: [], aiChanges: [], err: "", busy: false })); }}><RotateCcw size={14}/></button>
+              </div>
+            </div>
+          ) : (<>
           <div style={{fontSize:12,color:"var(--text2)",lineHeight:1.55,marginBottom:10}}>
             Paste rows copied from Excel (the <b>Export</b> layout works as-is: export, edit, paste back), or type one target per line:
             <div style={{fontFamily:"monospace",fontSize:11.5,background:"var(--s2)",borderRadius:6,padding:"6px 10px",margin:"6px 0",color:"var(--text)"}}>
@@ -1212,10 +1292,11 @@ function Targets({ targets, setTargets, opps = [], callReports = [], leads = [],
               onChange={e => setPaste(p => ({ ...p, text: e.target.value }))}
               style={{width:"100%",fontFamily:"monospace",fontSize:12}}/>
           </div>
+          </>)}
           {pastePlan.length > 0 && (
             <div style={{overflowX:"auto",marginTop:4}}>
               <table className="tbl" style={{fontSize:12}}>
-                <thead><tr><th>Line</th><th>Result</th><th>Salesperson</th><th>Period</th><th>Product</th><th>Vertical</th><th>Target</th><th>Deals</th><th>Calls</th></tr></thead>
+                <thead><tr><th>{paste.mode === "ai" ? "#" : "Line"}</th><th>Result</th><th>Salesperson</th><th>Period</th><th>Product</th><th>Vertical</th><th>Target</th><th>Deals</th><th>Calls</th></tr></thead>
                 <tbody>
                   {pastePlan.map(r => {
                     const t = r.after || r;
