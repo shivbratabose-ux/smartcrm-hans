@@ -86,6 +86,11 @@ check("a longer name that contains a shorter one picks the longer person",
 check("an unknown product, quarter or vertical is an error, not a company-wide target",
   [fx[3].errors, fx[4].errors, fx[5].errors], [['didn\'t understand "wisefoo"'], ['didn\'t understand "q5"'], ['didn\'t understand "freight forwarders"']]);
 
+const odd = [{ id: "d1", name: "Neil D'Souza" }, { id: "k1", name: "R. K. Sharma" }];
+const oddRows = parseTargetText("Neil D'Souza 2026-Q3 10L\nR. K. Sharma 2026-Q3 12L\nSet R.K. Sharma's Q3 target to 14L", { ...pctx, users: odd });
+check("names with an apostrophe or initials are understood in full", oddRows.map((r) => [r.userId, r.targetValue, r.errors]),
+  [["d1", 10, []], ["k1", 12, []], ["k1", 14, []]]);
+
 // ── The Export layout, pasted back (tab-separated, as Excel copies it) ──
 const exported = [
   "Salesperson\tLine Manager\tPeriod\tProduct\tVertical\tTarget (L)\tAchieved (L)\tGap (L)\t% Achievement\tTarget Deals\tAchieved Deals\tTarget Calls\tAchieved Calls",

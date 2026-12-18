@@ -194,10 +194,13 @@ function parseLine(raw, ctx) {
   // Every other word must be understood: a misspelt product, vertical or
   // quarter must not quietly turn into a company-wide or default target.
   const u = (ctx.users || []).find((x) => x.id === who.userId) || {};
-  const known = new Set([...norm(u.name).split(" "), norm(u.email)]);
-  const left = norm(rest).replace(/['’]s\b/g, "").split(/[^a-z0-9@._-]+/)
-    .map((w) => w.replace(/^[._-]+|[._-]+$/g, ""))
-    .filter((w) => w && !STOP.has(w) && !known.has(w));
+  // Name, email and the line are split the same way, so "D'Souza" or
+  // "R. K. Sharma" leave nothing behind.
+  const tokens = (s) => norm(s).replace(/['’]s\b/g, "").split(/[^a-z0-9@._-]+/)
+    .map((w) => w.replace(/^[._-]+|[._-]+$/g, "")).filter(Boolean);
+  const known = new Set([...tokens(u.name), ...tokens(u.name.replace(/['’.]/g, "")), ...tokens(u.email)]);
+  const left = tokens(rest).filter((w) => !STOP.has(w) && !known.has(w)
+    && !w.split(".").every((p) => !p || known.has(p)));      // "R.K." = R. K.
   if (left.length) row.errors.push(`didn't understand "${left.join(" ")}"`);
   return row;
 }
