@@ -37,6 +37,8 @@ export const DEFAULT_AI_CONFIG = {
     reEngageDraft: true,
     // Scan a visiting card photo into a contact (+ button → Scan visiting card).
     businessCard: true,
+    // Targets page: change targets / goals by chatting (Paste or type → Ask AI).
+    targetsAssistant: true,
   },
 };
 
@@ -54,6 +56,7 @@ export const AI_FEATURES = [
   { key: "complianceMatrix", label: "Compliance Matrix from RFP", desc: "Extract a requirement→compliance matrix from an uploaded RFP / tender PDF." },
   { key: "businessCard", label: "Visiting Card Scanner", desc: "Photograph a business card and turn it into a contact — checks for existing accounts, contacts and leads first. The photo is read, not stored." },
   { key: "quoteAssistant", label: "Quote Assistant (chat)", desc: "Reps describe the requirement in a chat; the assistant picks the opportunity and catalogue items and opens a filled pricing-builder draft to check and save. Always runs on Claude Opus 5.5; it never sets prices." },
+  { key: "targetsAssistant", label: "Targets Assistant (chat)", desc: "Managers describe target changes in a chat (\"10% more than Q2 achievement for my team\"); the assistant proposes them and the Targets page checks and previews each one before Apply." },
   { key: "emailAnalysis", label: "Email Analysis", desc: "Summarise a customer email/thread and extract intent, action items, commitments, shipment refs, priority & sentiment." },
 ];
 
@@ -118,6 +121,11 @@ export async function runAiFeature(feature, { payload, pdfBase64, imageBase64, i
  * `context` = { catalogue, opportunities, segments, currencies, billingFrequencies, approvalLimitPct },
  * `draft` = the current draft. Resolves { ok, result: { reply, missing, ready, draft } }.
  */
+/** Targets Assistant: chat history + context → { reply, changes[] } (nothing is saved). */
+export function aiTargetsAssistant({ messages, context }) {
+  return invokeAi({ action: "run", feature: "targetsAssistant", messages, context });
+}
+
 export function aiQuoteAssistant({ messages, context, draft }) {
   return invokeAi({ action: "run", feature: "quoteAssistant", messages, context, draft });
 }

@@ -99,6 +99,7 @@ const FEATURE_FLAG: Record<string, string> = {
   reEngageDraft: "reEngageDraft",
   businessCard: "businessCard",
   quoteAssistant: "quoteAssistant",
+  targetsAssistant: "targetsAssistant",
 };
 
 // ── Static, cacheable company context ──────────────────────────────
@@ -620,6 +621,12 @@ serve(async (req) => {
       }
       return await runQuoteAssistant(new Anthropic({ apiKey: ANTHROPIC_API_KEY }), body, callerProfile);
     }
+    if (feature === "targetsAssistant") {
+      if (aiConfig?.features?.targetsAssistant === false) {
+        return json({ error: 'The "targetsAssistant" AI feature is disabled by an administrator.' }, 403);
+      }
+      return await runTargetsAssistant(new Anthropic({ apiKey: ANTHROPIC_API_KEY }), body, callerProfile);
+    }
     if (!feature || !FEATURE_SYSTEM[feature]) {
       return json({ error: `Unknown or missing feature: ${feature}` }, 400);
     }
@@ -853,6 +860,119 @@ async function runQuoteAssistant(anthropic: any, body: any, caller: any) {
   }
   return json({
     ok: true, feature: "quoteAssistant", model: message.model || QUOTE_ASSISTANT_MODEL, result,
+    usage: {
+      input: message.usage?.input_tokens ?? null, output: message.usage?.output_tokens ?? null,
+      cacheRead: (message.usage as any)?.cache_read_input_tokens ?? null,
+      cacheWrite: (message.usage as any)?.cache_creation_input_tokens ?? null,
+    },
+    generatedAt: new Date().toISOString(), generatedBy: caller?.name || caller?.id,
+  });
+}
+
+// ── Targets Assistant (chat) ────────────────────────────────────────
+// A manager describes target changes in a chat ("give Ravi 10% more than
+// his Q2 achievement for Q3", "split Manoj's Q4 team target equally across
+// his team"); Claude turns that into a list of target changes. Nothing is
+// saved here: the CRM checks every change with the same rules as the Add
+// Target form (team-target cap, one target per key, known people/products)
+// and shows a preview; the user presses Apply.
+const TARGETS_ASSISTANT_MODEL = "claude-opus-5-5";
+
+const TARGETS_ASSISTANT_SYSTEM = `You help a sales manager at Hans Infomatic set or change sales targets (goals) in the CRM by chatting.
+
+Each turn you get the conversation and CONTEXT: the people (id, name, role, who they report to), the products, the verticals, the current period, and the existing targets with what has been achieved so far. Amounts are in ₹ lakh (1 Cr = 100 lakh). A period is "YYYY-Qn", where YYYY is the year the financial year starts (April): Q1 = Apr–Jun, Q2 = Jul–Sep, Q3 = Oct–Dec, Q4 = Jan–Mar. "FY27" means 2026-27.
+
+Return the complete list of changes the user wants, as worked out over the whole conversation so far (not only the newest message):
+- userId: an exact id from PEOPLE. If a name fits more than one person, or nobody, ask instead of guessing and leave that change out.
+- period: "YYYY-Qn". If none is said, use the current period and say so.
+- product: an exact product id from PRODUCTS, or "All" for a company-wide target (the default).
+- vertical: an exact vertical from VERTICALS, or "" (the default).
+- targetValue (lakh), targetDeals, targetCalls: the new values; null for any you are not changing. A new target needs a targetValue above 0.
+- why: a few words on how you worked out the number, e.g. "Q2 achieved 12L + 10%".
+- One change per person + period + product + vertical. A change to an existing target uses that target's product and vertical.
+- Work out percentages, splits and totals yourself from CONTEXT and round amounts to 2 decimals. Never change achieved figures; they come from won deals.
+
+Do not invent targets the user did not ask for. If the request is unclear, ask one or two short questions and return only the changes you are sure of.
+
+Reply style: short and plain. Confirm what you are proposing in a few bullet lines (names, not ids), then any question. Match the user's language (English or Hinglish). Tell the user to check the preview and press Apply; the CRM checks each change (for example, members' targets cannot exceed their manager's team target) and shows any it cannot save.`;
+
+const nullableNumber = { anyOf: [{ type: "number" }, { type: "null" }] };
+const TARGETS_ASSISTANT_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    reply: { type: "string" },
+    changes: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          userId: { type: "string" },
+          period: { type: "string" },
+          product: { type: "string" },
+          vertical: { type: "string" },
+          targetValue: nullableNumber,
+          targetDeals: nullableNumber,
+          targetCalls: nullableNumber,
+          why: { type: "string" },
+        },
+        required: ["userId", "period", "product", "vertical", "targetValue", "targetDeals", "targetCalls", "why"],
+      },
+    },
+  },
+  required: ["reply", "changes"],
+};
+
+async function runTargetsAssistant(anthropic: any, body: any, caller: any) {
+  const history = Array.isArray(body.messages) ? body.messages.slice(-30) : [];
+  const turns = history
+    .filter((m: any) => (m?.role === "user" || m?.role === "assistant") && String(m?.text || "").trim())
+    .map((m: any) => ({ role: m.role, content: clip(m.text, 4000) }));
+  if (!turns.length || turns[turns.length - 1].role !== "user") {
+    return json({ error: "Send a message to the assistant first." }, 400);
+  }
+  // Context comes from the client: the people and targets this user can see.
+  // Capped so a large org stays bounded.
+  const ctx = body.context || {};
+  const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+  const context = {
+    currentPeriod: clip(ctx.currentPeriod, 10),
+    people: (Array.isArray(ctx.people) ? ctx.people : []).slice(0, 500).map((u: any) => ({
+      id: clip(u.id, 60), name: clip(u.name, 120), role: clip(u.role, 40), reportsTo: clip(u.reportsTo, 60),
+    })),
+    products: (Array.isArray(ctx.products) ? ctx.products : []).slice(0, 100).map((p: any) => ({ id: clip(p.id, 40), name: clip(p.name, 80) })),
+    verticals: (Array.isArray(ctx.verticals) ? ctx.verticals : []).slice(0, 60).map((v: any) => clip(v, 80)),
+    targets: (Array.isArray(ctx.targets) ? ctx.targets : []).slice(0, 1500).map((t: any) => ({
+      userId: clip(t.userId, 60), period: clip(t.period, 10), product: clip(t.product, 40), vertical: clip(t.vertical, 80),
+      targetValue: num(t.targetValue), targetDeals: num(t.targetDeals), targetCalls: num(t.targetCalls),
+      achievedValue: num(t.achievedValue), achievedDeals: num(t.achievedDeals), achievedCalls: num(t.achievedCalls),
+    })),
+  };
+
+  const stream = anthropic.beta.messages.stream({
+    model: TARGETS_ASSISTANT_MODEL,
+    max_tokens: 16000,
+    betas: ["server-side-fallback-2026-07-01"],
+    fallbacks: "default",
+    system: [
+      { type: "text", text: TARGETS_ASSISTANT_SYSTEM, cache_control: { type: "ephemeral" } },
+      { type: "text", text: `CONTEXT (JSON):\n${JSON.stringify(context)}`, cache_control: { type: "ephemeral" } },
+    ],
+    messages: turns,
+    output_config: { effort: "medium", format: { type: "json_schema", schema: TARGETS_ASSISTANT_SCHEMA } },
+  });
+  const message = await stream.finalMessage();
+  if (message.stop_reason === "refusal") {
+    return json({ ok: false, error: "The assistant could not help with that message. Please rephrase it." }, 422);
+  }
+  const raw = (message.content || []).find((b: any) => b.type === "text")?.text || "";
+  let result: any;
+  try { result = JSON.parse(raw); } catch {
+    return json({ ok: false, error: message.stop_reason === "max_tokens" ? "The reply was cut off. Try asking for fewer changes at once." : "The assistant's reply could not be read. Please try again.", stopReason: message.stop_reason }, 502);
+  }
+  return json({
+    ok: true, feature: "targetsAssistant", model: message.model || TARGETS_ASSISTANT_MODEL, result,
     usage: {
       input: message.usage?.input_tokens ?? null, output: message.usage?.output_tokens ?? null,
       cacheRead: (message.usage as any)?.cache_read_input_tokens ?? null,

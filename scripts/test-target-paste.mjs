@@ -1,6 +1,6 @@
 // Paste / type updates on the Targets page (src/utils/targetPaste.js).
 // Run: node scripts/test-target-paste.mjs
-import { findPeriod, parseAmountLakh, matchUser, parseTargetText, planTargetUpdates, validateTarget } from "../src/utils/targetPaste.js";
+import { findPeriod, parseAmountLakh, matchUser, parseTargetText, planTargetUpdates, validateTarget, aiChangesToRows } from "../src/utils/targetPaste.js";
 
 let pass = 0, fail = 0;
 const check = (name, got, want) => {
@@ -139,6 +139,21 @@ p = plan("Ravi Shah 2026-Q3 20L\nSita Rao 2026-Q3 20L");
 check("rows are checked against the earlier rows of the same paste", [p[0].status, p[1].status, p[1].errors[0].includes("at most ₹10L is left")], ["add", "error", true]);
 p = plan("Ravi Kumar 2026-Q3 22L\nRavi Kumar Q3 FY27 23L");
 check("the same target twice in one paste is an error on the second line", [p[0].status, p[1].errors], ["update", ["same salesperson, period, product and vertical as line 1"]]);
+
+// ── AI chat proposals go through the same plan ──
+const ai = aiChangesToRows([
+  { userId: "r1", period: "2026-Q3", product: "All", vertical: "", targetValue: 26.456, targetDeals: null, targetCalls: null, why: "Q2 achieved 24.05L + 10%" },
+  { userId: "r9", period: "2026-Q3", product: "All", vertical: "", targetValue: 5, targetDeals: null, targetCalls: null, why: "" },
+  { userId: "r3", period: "Q3", product: "WiseFoo", vertical: "Ports", targetValue: -4, targetDeals: 2.6, targetCalls: null, why: "" },
+  { userId: "r2", period: "2026-Q3", product: "iCAFFE", vertical: "Freight Forwarder", targetValue: 12, targetDeals: 3, targetCalls: 10, why: "split" },
+], pctx);
+check("AI changes: known ids pass, numbers rounded, null = keep",
+  [ai[0].userId, ai[0].targetValue, "targetDeals" in ai[0], ai[0].errors, ai[0].notes], ["r1", 26.46, false, [], ["Q2 achieved 24.05L + 10%"]]);
+check("AI changes: unknown person, period, product, vertical and bad numbers are errors, not trusted",
+  [ai[1].errors, ai[2].errors], [['unknown person "r9"'], ['period "Q3" not understood', 'unknown product "WiseFoo"', 'unknown vertical "Ports"', 'target "-4" is not a valid number']]);
+p = planTargetUpdates(ai, existing, vctx);
+check("AI changes are planned with the same checks (update / error / error / add within the team cap)",
+  [p.map((r) => r.status), p[0].after.targetDeals], [["update", "error", "error", "add"], 5]);
 
 // ── validateTarget, as the Add Target form uses it ──
 check("form check: duplicate key is refused", Object.keys(validateTarget({ id: "x", userId: "r1", period: "2026-Q3", product: "All", vertical: "", targetValue: 5 }, existing, vctx)), ["period"]);
