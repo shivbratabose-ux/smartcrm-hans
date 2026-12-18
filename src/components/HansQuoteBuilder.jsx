@@ -203,9 +203,10 @@ export default function HansQuoteBuilder({
   // number and stage underneath, all searchable as you type.
   const oppOptions = useMemo(() => opps.filter(o => !o.isDeleted || o.id === oppId).map(o => {
     const acc = accounts.find(a => a.id === o.accountId);
-    const lead = !acc && o.leadId ? leads.find(l => l.id === o.leadId) : null;
+    // Same lead lookup as onPickOpp: a deal converted from a lead may have no account yet.
+    const lead = acc ? null : leads.find(l => l.id === o.sourceLeadId || (Array.isArray(o.sourceLeadIds) && o.sourceLeadIds.includes(l.id)));
     const customer = acc?.name || lead?.company || "";
-    return { value: o.id, label: o.title || o.name || o.id, sub: [customer, o.oppNo, o.stage].filter(Boolean).join(" · ") };
+    return { value: o.id, label: o.title || o.name || o.id, sub: [customer, o.oppNo || o.oppId, o.stage].filter(Boolean).join(" · ") };
   }), [opps, accounts, leads, oppId]);
 
   // Resolve party from the picked opportunity. The app's opportunities
