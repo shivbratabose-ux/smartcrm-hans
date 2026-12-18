@@ -70,6 +70,22 @@ check("vertical + product + rupee amount; no period → the default, with a note
   [{ userId: "r2", period: "2026-Q3", product: "WiseCargo", vertical: "Freight Forwarder", targetValue: 12, errors: [] }, ["no period given; used 2026-Q3"]]);
 check("an ambiguous name stops the line", lines[4].errors, ['"ravi" matches Ravi Kumar, Ravi Shah; use the full name']);
 
+// ── Review fixes ──
+const fx = parseTargetText([
+  "Sita Rao 2026-Q3 ₹2.5 Cr",
+  "Sita Rao 2026-Q3 Rs 40 lakh",
+  "Ravi Kumar and Sita Rao 2026-Q3 10L",
+  "Ravi Kumar 2026-Q3 WiseFoo 30L",
+  "Ravi Kumar Q5 30L",
+  "Ravi Kumar 2026-Q3 Freight Forwarders 30L",
+].join("\n"), pctx);
+check("₹ with a unit: '₹2.5 Cr' = 250, 'Rs 40 lakh' = 40", [fx[0].targetValue, fx[1].targetValue, fx[0].errors, fx[1].errors], [250, 40, [], []]);
+check("two full names of different length on one line is an error", fx[2].errors, ["more than one person named (Ravi Kumar, Sita Rao); one target per line"]);
+check("a longer name that contains a shorter one picks the longer person",
+  matchUser("Ravi Kumar Singh", [...users, { id: "r9", name: "Ravi Kumar Singh" }]).userId, "r9");
+check("an unknown product, quarter or vertical is an error, not a company-wide target",
+  [fx[3].errors, fx[4].errors, fx[5].errors], [['didn\'t understand "wisefoo"'], ['didn\'t understand "q5"'], ['didn\'t understand "freight forwarders"']]);
+
 // ── The Export layout, pasted back (tab-separated, as Excel copies it) ──
 const exported = [
   "Salesperson\tLine Manager\tPeriod\tProduct\tVertical\tTarget (L)\tAchieved (L)\tGap (L)\t% Achievement\tTarget Deals\tAchieved Deals\tTarget Calls\tAchieved Calls",

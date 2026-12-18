@@ -60,7 +60,7 @@ export function findPeriod(text, defaultPeriod = "") {
 // "30L" / "30 lakh" → 30 · "2.5 Cr" → 250 · "₹30,00,000" → 30 · "500k" → 5.
 // A plain number is lakh, unless it is 1,00,000 or more, which can only be
 // rupees (1,00,000 lakh would be ₹1,000 Cr).
-const AMOUNT_RE = /(₹|rs\.?|inr)?\s*(\d[\d,]*(?:\.\d+)?|\.\d+)\s*(crores?|cr|lakhs?|lacs?|lac|l|k|thousand)?(?![a-z0-9])/i;
+const AMOUNT_RE = /(₹|\brs\.?|\binr)?\s*(\d[\d,]*(?:\.\d+)?|\.\d+)\s*(crores?|cr|lakhs?|lacs?|lac|l|k|thousand)?(?![a-z0-9])/i;
 
 export function parseAmountLakh(text) {
   const m = AMOUNT_RE.exec(String(text || ""));
@@ -92,10 +92,13 @@ export function matchUser(text, users) {
   const full = live.filter((u) => new RegExp(`(^|[^a-z])${escapeRe(norm(u.name))}([^a-z]|$)`).test(t)
     || (u.email && t.includes(norm(u.email))));
   if (full.length) {
-    const longest = Math.max(...full.map((u) => u.name.length));
-    const best = full.filter((u) => u.name.length === longest);
+    // "Ravi Kumar Singh" also contains "Ravi Kumar": keep the longer one.
+    // Two names that aren't part of each other are two people: an error.
+    const best = full.filter((u) => !full.some((o) => o !== u && o.name.length > u.name.length && norm(o.name).includes(norm(u.name))));
     if (best.length === 1) return { userId: best[0].id };
-    return { error: `"${best[0].name}" matches more than one user` };
+    const names = [...new Set(best.map((u) => u.name))];
+    if (names.length === 1) return { error: `"${names[0]}" matches more than one user` };
+    return { error: `more than one person named (${names.join(", ")}); one target per line` };
   }
   // 2. A first or last name on its own.
   const words = t.split(/[^a-z]+/).filter((w) => w.length >= 2 && !STOP.has(w));
@@ -134,11 +137,11 @@ function findProduct(text, products) {
 }
 
 function findVertical(text, verticals) {
-  const s = String(text || "").toLowerCase();
+  const s = String(text || "");
   const list = [...(verticals || [])].sort((a, b) => b.length - a.length);
   for (const v of list) {
-    const i = s.indexOf(v.toLowerCase());
-    if (i >= 0) return { vertical: v, span: [i, i + v.length] };
+    const m = new RegExp(`(^|[^a-z0-9])(${escapeRe(v)})(?![a-z0-9])`, "i").exec(s);
+    if (m) { const start = m.index + m[1].length; return { vertical: v, span: [start, start + m[2].length] }; }
   }
   return null;
 }
@@ -171,8 +174,10 @@ function parseLine(raw, ctx) {
 
   // The amount: a number with a unit or ₹ wins; otherwise bare numbers in
   // order are target, deals, calls (the Add Target form's order).
-  const unitRe = /(₹|rs\.?|inr)\s*\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?\s*(crores?|cr|lakhs?|lacs?|lac|l|k)(?![a-z0-9])/i;
-  const um = unitRe.exec(rest);
+  // With a unit (₹ optional) first, so "₹2.5 Cr" is 250, not 2.5.
+  const withUnit = /(?:(?:₹|\brs\.?|\binr)\s*)?\d[\d,]*(?:\.\d+)?\s*(?:crores?|cr|lakhs?|lacs?|lac|l|k)(?![a-z0-9])/i;
+  const withCurrency = /(?:₹|\brs\.?|\binr)\s*\d[\d,]*(?:\.\d+)?/i;
+  const um = withUnit.exec(rest) || withCurrency.exec(rest);
   if (um) { row.targetValue = parseAmountLakh(um[0]); rest = cut(rest, [um.index, um.index + um[0].length]); }
   const bare = [];
   rest = rest.replace(/(^|[^a-z0-9.])(\d[\d,]*(?:\.\d+)?)(?![a-z0-9])/gi, (all, pre, num) => { bare.push(num); return pre + " ".repeat(num.length); });
@@ -184,7 +189,16 @@ function parseLine(raw, ctx) {
   });
 
   const who = matchUser(rest, ctx.users);
-  if (who.error) row.errors.push(who.error); else row.userId = who.userId;
+  if (who.error) { row.errors.push(who.error); return row; }
+  row.userId = who.userId;
+  // Every other word must be understood: a misspelt product, vertical or
+  // quarter must not quietly turn into a company-wide or default target.
+  const u = (ctx.users || []).find((x) => x.id === who.userId) || {};
+  const known = new Set([...norm(u.name).split(" "), norm(u.email)]);
+  const left = norm(rest).replace(/['’]s\b/g, "").split(/[^a-z0-9@._-]+/)
+    .map((w) => w.replace(/^[._-]+|[._-]+$/g, ""))
+    .filter((w) => w && !STOP.has(w) && !known.has(w));
+  if (left.length) row.errors.push(`didn't understand "${left.join(" ")}"`);
   return row;
 }
 
