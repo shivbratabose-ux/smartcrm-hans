@@ -1,9 +1,10 @@
-import { useState, useMemo } from "react";
-import { Plus, Edit2, Trash2, Check, Download, Target, TrendingUp, TrendingDown, Users, Package, GitBranch, X } from "lucide-react";
+import { useState, useMemo, Fragment } from "react";
+import { Plus, Edit2, Trash2, Check, Download, Target, TrendingUp, TrendingDown, Users, Package, GitBranch, X, ClipboardPaste } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, LabelList } from "recharts";
 import { PRODUCTS, PROD_MAP, TEAM, TEAM_MAP } from '../data/constants';
 import { BLANK_TARGET } from '../data/seed';
-import { fmt, uid, sanitizeObj, hasErrors, softDeleteById } from '../utils/helpers';
+import { fmt, uid, sanitizeObj, hasErrors, softDeleteById, today } from '../utils/helpers';
+import { parseTargetText, planTargetUpdates, validateTarget } from '../utils/targetPaste';
 // Fiscal calendar + stage-kind helpers shared with My Performance — one
 // definition so the two dashboards can never disagree about quarters or
 // what "won" means.
@@ -21,6 +22,7 @@ const CSV_COLS = [
   { label: "Salesperson", accessor: t => lookupUser(t.userId)?.name || t.userId || "" },
   { label: "Period", accessor: t => t.period },
   { label: "Product", accessor: t => t.product === "All" ? "All Products" : (PROD_MAP[t.product]?.name || t.product) },
+  { label: "Vertical", accessor: t => t.vertical || "" },
   { label: "Target (L)", accessor: t => t.targetValue },
   { label: "Achieved (L)", accessor: t => t.achievedValue },
   { label: "Gap (L)", accessor: t => t.targetValue - t.achievedValue },
@@ -93,6 +95,8 @@ function Targets({ targets, setTargets, opps = [], callReports = [], leads = [],
   const [form, setForm] = useState(BLANK_TARGET);
   const [confirm, setConfirm] = useState(null);
   const [formErrors, setFormErrors] = useState({});
+  // Paste / type box: update many targets at once (utils/targetPaste.js).
+  const [paste, setPaste] = useState(null);         // null = closed, else { text, period }
 
   // Live-user helpers (fall back to the static seed when orgUsers is empty).
   const userOpts = (orgUsers && orgUsers.length ? orgUsers.filter(u => u.active !== false) : TEAM);
@@ -636,53 +640,20 @@ function Targets({ targets, setTargets, opps = [], callReports = [], leads = [],
     setModal({ mode: "add" });
   };
   const openEdit = (t) => { setForm({ ...t }); setFormErrors({}); setModal({ mode: "edit" }); };
+  // The checks shared with the paste box (utils/targetPaste.js).
+  const checkCtx = {
+    salesManagerOf: (id) => orgGraph.salesManagerOf(id),
+    isOwnerRow: (id) => orgGraph.gridIds.has(id),
+    userName,
+    money: (n) => fmt.inr(n),
+    productName: (id) => PROD_MAP[id]?.name || id,
+  };
   const save = () => {
-    const errs = {};
-    if (!form.userId) errs.userId = "Salesperson is required";
-    if (!form.period?.trim()) errs.period = "Period is required";
-    if (form.targetValue <= 0) errs.targetValue = "Target must be > 0";
-    // One commitment per salesperson × period × product. A second one does not
-    // mean "a bigger target" — achievement is computed per target, so the two
-    // rows claim the same won deals and every roll-up above counts them twice.
-    // Checked against ALL targets, not the filtered view, so a duplicate
-    // hidden by the current filters is still caught.
-    // Uniqueness scope: salesperson + period + product + vertical. Checked
-    // against ALL targets (not the filtered view) so a duplicate hidden by
-    // the current filters is still caught. The DB carries the same rule as a
-    // partial unique index (add_target_vertical_and_unique_v1.sql), so the
-    // constraint holds even for writes that bypass this form.
-    const dupe = targets.find(t =>
-      t.id !== form.id && !t.isDeleted &&
-      t.userId === form.userId &&
-      t.period === form.period &&
-      (t.product || "All") === (form.product || "All") &&
-      (t.vertical || "") === (form.vertical || ""));
-    if (dupe) {
-      errs.period = `${userName(form.userId)} already has a ${(!form.product || form.product === "All") ? "company-wide" : (PROD_MAP[form.product]?.name || form.product)} target for ${form.period} (${fmt.lakh(dupe.targetValue)}). Edit that one instead — a second target double-counts the same won deals.`;
-    }
-    // Rule 8: team-member allocations must never exceed the manager's
-    // assigned team target. Checked against ALL live targets (not the
-    // filtered view) for the same period, because the manager's team target
-    // is a period commitment and a hidden row still consumes it.
-    if (!hasErrors(errs)) {
-      const mgrId = orgGraph.salesManagerOf(form.userId);
-      const isOwnerRow = orgGraph.gridIds.has(form.userId);
-      if (mgrId && !isOwnerRow) {
-        const teamTarget = targets
-          .filter(t => !t.isDeleted && t.userId === mgrId && t.period === form.period)
-          .reduce((acc, t) => acc + (Number(t.targetValue) || 0), 0);
-        if (teamTarget > 0) {
-          const others = targets
-            .filter(t => !t.isDeleted && t.id !== form.id && t.period === form.period &&
-                         orgGraph.salesManagerOf(t.userId) === mgrId && !orgGraph.gridIds.has(t.userId))
-            .reduce((acc, t) => acc + (Number(t.targetValue) || 0), 0);
-          const proposed = others + (Number(form.targetValue) || 0);
-          if (proposed > teamTarget) {
-            errs.targetValue = `${userName(mgrId)}'s team target for ${form.period} is ${fmt.inr(teamTarget)} and ${fmt.inr(others)} is already allocated — at most ${fmt.inr(+(teamTarget - others).toFixed(2))} is left. Raise the team target first, or reduce another member's.`;
-          }
-        }
-      }
-    }
+    // Required fields, one target per salesperson × period × product ×
+    // vertical (the DB has the same partial unique index), and team-member
+    // allocations within the manager's team target. All checked against ALL
+    // live targets, not the filtered view.
+    const errs = validateTarget(form, targets, checkCtx);
     if (hasErrors(errs)) { setFormErrors(errs); return; }
     const clean = sanitizeObj(form);
     if (modal.mode === "add") setTargets(p => [...p, { ...clean }]);
@@ -690,6 +661,27 @@ function Targets({ targets, setTargets, opps = [], callReports = [], leads = [],
     setModal(null); setFormErrors({});
   };
   const del = (id) => { setTargets(p => softDeleteById(p, id, currentUser)); setConfirm(null); };
+
+  // Paste box: parse → plan against ALL targets → preview → apply the valid rows.
+  const curPeriod = periodOf(today);
+  const pastePlan = useMemo(() => {
+    if (!paste || !paste.text.trim()) return [];
+    const rows = parseTargetText(paste.text, {
+      users: userOpts.map(u => ({ id: u.id, name: u.name, email: u.email })),
+      products: PRODUCTS, verticals, defaultPeriod: paste.period,
+    });
+    let n = 0;
+    return planTargetUpdates(rows, targets, { ...checkCtx, blank: BLANK_TARGET, newId: () => `tgt${uid()}${n++}` });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paste, targets, userOpts, verticals, orgGraph]);
+  const pasteChanges = pastePlan.filter(r => r.status === "add" || r.status === "update");
+  const applyPaste = () => {
+    if (!canWrite || !pasteChanges.length) return;
+    const updates = new Map(pasteChanges.filter(r => r.status === "update").map(r => [r.after.id, sanitizeObj(r.after)]));
+    const adds = pasteChanges.filter(r => r.status === "add").map(r => sanitizeObj(r.after));
+    setTargets(p => [...p.map(t => updates.get(t.id) || t), ...adds]);
+    setPaste(null);
+  };
 
   const pctColor = (pct) => pct >= 100 ? "#22C55E" : pct >= 75 ? "#F59E0B" : pct >= 50 ? "#F97316" : "#EF4444";
 
@@ -710,6 +702,8 @@ function Targets({ targets, setTargets, opps = [], callReports = [], leads = [],
             { label: "Line Manager", accessor: t => managerOf(t.userId) },
             ...CSV_COLS.slice(1),
           ], "targets")}><Download size={14}/>Export</button>
+          {canWrite && <button className="btn btn-sec" onClick={() => setPaste({ text: "", period: curPeriod })}
+            title="Paste rows from Excel, or type targets one per line"><ClipboardPaste size={14}/>Paste or type</button>}
           {canWrite && <button className="btn btn-primary" onClick={() => openAdd()}><Plus size={14}/>Add Target</button>}
         </div>
       </div>
@@ -1186,6 +1180,76 @@ function Targets({ targets, setTargets, opps = [], callReports = [], leads = [],
         )}
         {filtered.length > 0 && <Pagination {...pg}/>}
       </div>
+
+      {paste && (
+        <Modal title="Update targets by paste or text" onClose={() => setPaste(null)} lg
+          footer={<>
+            <button className="btn btn-sec" onClick={() => setPaste(null)}>Cancel</button>
+            <button className="btn btn-primary" disabled={!pasteChanges.length} onClick={applyPaste}>
+              <Check size={14}/>{pasteChanges.length ? `Apply ${pasteChanges.length} change${pasteChanges.length > 1 ? "s" : ""}` : "Apply"}
+            </button>
+          </>}>
+          <div style={{fontSize:12,color:"var(--text2)",lineHeight:1.55,marginBottom:10}}>
+            Paste rows copied from Excel (the <b>Export</b> layout works as-is: export, edit, paste back), or type one target per line:
+            <div style={{fontFamily:"monospace",fontSize:11.5,background:"var(--s2)",borderRadius:6,padding:"6px 10px",margin:"6px 0",color:"var(--text)"}}>
+              Ravi Kumar Q3 2026-27 iCAFFE 30L 8 deals 40 calls<br/>
+              Set Sita's Q4 target to 2.5 Cr<br/>
+              Manoj Gupta, Q3 FY27, 60L
+            </div>
+            A line for a salesperson, period, product and vertical that already has a target updates it; anything left out keeps its current value. Nothing is saved until you press Apply. Achieved figures are calculated from won deals and are never changed here.
+          </div>
+          <div className="form-row">
+            <div className="form-group"><label>Period for lines that don't give one</label>
+              <select value={paste.period} onChange={e => setPaste(p => ({ ...p, period: e.target.value }))}>
+                {[...new Set([curPeriod, ...periodOptions].filter(Boolean))].map(p => <option key={p} value={p}>{p}</option>)}
+              </select>
+            </div>
+            <div className="form-group"/>
+          </div>
+          <div className="form-group">
+            <textarea rows={7} value={paste.text} autoFocus aria-label="Targets to paste or type"
+              placeholder="Paste from Excel, or type e.g. Ravi Kumar Q3 2026-27 30L 8 deals"
+              onChange={e => setPaste(p => ({ ...p, text: e.target.value }))}
+              style={{width:"100%",fontFamily:"monospace",fontSize:12}}/>
+          </div>
+          {pastePlan.length > 0 && (
+            <div style={{overflowX:"auto",marginTop:4}}>
+              <table className="tbl" style={{fontSize:12}}>
+                <thead><tr><th>Line</th><th>Result</th><th>Salesperson</th><th>Period</th><th>Product</th><th>Vertical</th><th>Target</th><th>Deals</th><th>Calls</th></tr></thead>
+                <tbody>
+                  {pastePlan.map(r => {
+                    const t = r.after || r;
+                    const was = (f, show) => r.status === "update" && Number(r.before?.[f] || 0) !== Number(r.after?.[f] || 0)
+                      ? <span><s style={{color:"var(--text3)"}}>{show(r.before?.[f] || 0)}</s> → <b>{show(r.after[f])}</b></span>
+                      : (t[f] === undefined ? <span style={{color:"var(--text3)"}}>—</span> : show(t[f]));
+                    const pill = {
+                      add: ["New", "#15803D", "#F0FDF4"], update: ["Update", "#1D4ED8", "#EFF6FF"],
+                      same: ["No change", "#64748B", "#F1F5F9"], error: ["Not saved", "#B91C1C", "#FEF2F2"],
+                    }[r.status];
+                    const msg = r.errors.length ? r.errors.join("; ") : (r.notes || []).join("; ");
+                    return (
+                      <Fragment key={r.line}>
+                        <tr>
+                          <td style={{color:"var(--text3)"}}>{r.line}</td>
+                          <td><span style={{fontSize:11,fontWeight:700,padding:"2px 8px",borderRadius:4,color:pill[1],background:pill[2],whiteSpace:"nowrap"}}>{pill[0]}</span></td>
+                          <td style={{whiteSpace:"nowrap"}}>{r.userId ? userName(r.userId) : <span style={{color:"var(--text3)"}}>?</span>}</td>
+                          <td style={{whiteSpace:"nowrap"}}>{t.period || "—"}</td>
+                          <td style={{whiteSpace:"nowrap"}}>{!t.product || t.product === "All" ? "All Products" : (PROD_MAP[t.product]?.name || t.product)}</td>
+                          <td>{t.vertical || "—"}</td>
+                          <td style={{whiteSpace:"nowrap"}}>{was("targetValue", v => fmt.inr(v))}</td>
+                          <td style={{whiteSpace:"nowrap"}}>{was("targetDeals", v => v)}</td>
+                          <td style={{whiteSpace:"nowrap"}}>{was("targetCalls", v => v)}</td>
+                        </tr>
+                        {msg && <tr><td/><td colSpan={8} style={{fontSize:11,paddingTop:0,color:r.errors.length ? "#B91C1C" : "var(--text3)"}}><div style={{maxWidth:400,whiteSpace:"normal"}}>{msg}</div></td></tr>}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Modal>
+      )}
 
       {modal && (
         <Modal title={modal.mode === "add" ? "Add Target" : "Edit Target"} onClose={() => { setModal(null); setFormErrors({}); setForm(BLANK_TARGET); }} lg
