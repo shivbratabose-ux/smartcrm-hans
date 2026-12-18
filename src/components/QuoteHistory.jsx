@@ -75,6 +75,7 @@ export default function QuoteHistory({ quote, chain, accounts = [], contacts = [
   const accName = (id) => accounts.find((a) => a.id === id)?.name || id;
   const conName = (id) => contacts.find((c) => c.id === id)?.name || id;
   const show = (f, v) => {
+    if (f.kind === "bool") return v === true || v === "true" ? "Yes" : "No";
     if (v === undefined || v === null || v === "") return "—";
     if (f.kind === "user") return userName(v) || v;
     if (f.kind === "account") return accName(v);
@@ -207,7 +208,7 @@ export default function QuoteHistory({ quote, chain, accounts = [], contacts = [
                       <thead><tr><th style={th}>Item</th>{LINE_FIELDS.map(([k, l]) => <th key={k} style={{ ...th, textAlign: "right" }}>{l}</th>)}<th style={th}></th></tr></thead>
                       <tbody>{diff.lines.filter((r) => showSame || r.change !== "same").map((r, i) => (
                         <tr key={i} style={{ background: r.change === "added" ? "#ECFDF5" : r.change === "removed" ? "#FEF2F2" : "transparent" }}>
-                          <td style={{ ...td, ...(r.change === "removed" ? OLD : {}) }}><div style={{ fontWeight: 600 }}>{r.name}</div>{r.code && r.code !== r.name && <div style={{ fontSize: 10.5, color: "var(--text3)" }}>{r.code}</div>}</td>
+                          <td style={{ ...td, ...(r.change === "removed" ? OLD : {}) }}><div style={{ fontWeight: 600 }}>{r.fields.includes("name") ? <><span style={OLD}>{r.before.name}</span> → <span style={NEW}>{r.after.name}</span></> : r.name}</div>{r.code && r.code !== r.name && <div style={{ fontSize: 10.5, color: "var(--text3)" }}>{r.code}</div>}{r.fields.includes("description") && <div style={{ fontSize: 11, marginTop: 2, whiteSpace: "pre-wrap" }}><span style={OLD}>{r.before.description || "(no description)"}</span> → <span style={NEW}>{r.after.description || "(no description)"}</span></div>}</td>
                           {LINE_FIELDS.map(([k]) => <td key={k} style={{ ...td, textAlign: "right", whiteSpace: "nowrap" }}>{lineCell(r, k)}</td>)}
                           <td style={{ ...td, fontSize: 11, color: r.change === "added" ? "#047857" : r.change === "removed" ? "#B91C1C" : "var(--text3)", whiteSpace: "nowrap" }}>{r.change === "same" ? "" : r.change === "added" ? "Added" : r.change === "removed" ? "Removed" : "Changed"}</td>
                         </tr>

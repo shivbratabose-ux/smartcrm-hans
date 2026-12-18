@@ -48,9 +48,9 @@ check("one instant, two time-stamp forms", [sameValue("2026-12-01T10:00:00.000Z"
 check("objects by content, any key order", sameValue({ a: 1, b: [1, 2] }, { b: [1, 2], a: 1 }), true);
 
 console.log("\nLine items: engine and custom quotes read the same way");
-check("engine line", lineOf(engine.items[0]), { key: "AMS-OCEAN", name: "AMS Ocean", code: "AMS-OCEAN", qty: 10, months: 12, unitPrice: 2500, discount: "10%", lineTotal: 270000 });
+check("engine line", lineOf(engine.items[0]), { key: "AMS-OCEAN", name: "AMS Ocean", code: "AMS-OCEAN", description: "", qty: 10, months: 12, unitPrice: 2500, discount: "10%", lineTotal: 270000 });
 check("custom line", lineOf({ description: "Support hours", qty: 5, unitPrice: 2000, amount: 10000, discountType: "pct", discountValue: 5 }),
-  { key: "Support hours", name: "Support hours", code: "", qty: 5, months: "", unitPrice: 2000, discount: "5%", lineTotal: 10000 });
+  { key: "Support hours", name: "Support hours", code: "", description: "", qty: 5, months: "", unitPrice: 2000, discount: "5%", lineTotal: 10000 });
 
 const v2 = JSON.parse(JSON.stringify(engine));
 v2.items[0].qty = 12; v2.items[0].lineTotal = 324000;                       // qty up
@@ -62,6 +62,12 @@ check("removed and added lines", rows.map((r) => `${r.change}:${r.name}`), ["cha
 check("same code twice matched in order", diffLines([{ productCode: "A", qty: 1 }, { productCode: "A", qty: 2 }], [{ productCode: "A", qty: 1 }, { productCode: "A", qty: 3 }]).map((r) => r.change), ["same", "changed"]);
 check("added line sits after the line it follows", diffLines([{ productCode: "A" }, { productCode: "C" }], [{ productCode: "A" }, { productCode: "B" }, { productCode: "C" }]).map((r) => r.code), ["A", "B", "C"]);
 check("lines summary", linesSummary(rows), "1 line added, 1 line removed, 1 line changed");
+// Review on PR 375: a description-only edit of a catalogue-linked line.
+const described = JSON.parse(JSON.stringify(engine));
+described.items[0].description = "Manifest filing for ocean consol, per HBL";
+const descRows = diffLines(engine.items, described.items);
+check("description-only edit of a catalogue line is a change", [descRows[0].change, descRows[0].fields], ["changed", ["description"]]);
+check("…and the comparison and local history see it", [diffQuotes(engine, described).hasChanges, recordLocalVersions(recordLocalVersions({}, [engine], { at: "2026-12-01T10:00:00Z" }).store, [described], { by: "u_se" }).changed], [true, true]);
 
 console.log("\nTerms: line-by-line");
 check("engine quote uses the edited T&C text", termsTextOf(engine).split("\n").length, 3);
@@ -82,6 +88,11 @@ check("terms changed", [d.terms.changed, d.terms.ops.filter((o) => o.op !== "sam
 check("logs and tokens are not changes", d.other.map((o) => o.key), []);
 check("summary", summarizeDiff(d), "Status Draft → Sent · Approval Pending → Approved · 1 line added, 1 line removed, 1 line changed · Total ₹4.46L → ₹4.92L · Terms edited");
 check("nothing changed", [diffQuotes(engine, { ...engine, emailLog: [{}], acceptToken: "new" }).hasChanges, summarizeDiff(diffQuotes(engine, engine))], [false, "No change to the quoted content"]);
+// Review on PR 375: marking an accepted quote FINAL (locked for contract).
+const accepted1 = { ...engine, status: "Accepted" }, finalised = { ...accepted1, isFinal: true };
+const dFinal = diffQuotes(accepted1, finalised);
+check("marking FINAL is a change, shown as a field", [dFinal.hasChanges, dFinal.fields.map((f) => f.key)], [true, ["isFinal"]]);
+check("…summarised and kept in local history", [summarizeDiff(dFinal), recordLocalVersions(recordLocalVersions({}, [accepted1], { at: "2026-12-01T10:00:00Z" }).store, [finalised], { by: "u_md" }).changed], ["Marked FINAL (locked)", true]);
 check("pricing-builder setting change shows", diffQuotes(engine, { ...engine, hans: { ...engine.hans, saleMode: { mode: "one_time" } } }).other.map((o) => [o.key, o.label]), [["hans.saleMode", "Sale mode"]]);
 check("builder copies of the totals are not repeated", diffQuotes(engine, { ...engine, hans: { ...engine.hans, grandTotal: 1, cgst: 2 } }).other, []);
 check("values in words", [valueText({ mode: "subscription", frequency: "Monthly" }), valueText([{ name: "With the order", pct: 100 }]), valueText(true), valueText(270000)], ["mode: subscription, frequency: Monthly", "With the order 100", "Yes", "2,70,000"]);

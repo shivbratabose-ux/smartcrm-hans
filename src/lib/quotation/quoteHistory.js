@@ -76,6 +76,7 @@ export function fmtMoney(v, code = "INR") {
 // [key, label, kind]; kind: text | lakh | date | user | account | contact | long
 export const QUOTE_FIELDS = [
   ["status", "Status", "text"],
+  ["isFinal", "Final (locked)", "bool"],
   ["approvalStatus", "Approval", "text"],
   ["title", "Title", "text"],
   ["quoteNo", "Quote no.", "text"],
@@ -134,7 +135,7 @@ export function valueText(v) {
   }
   return typeof v === "number" ? v.toLocaleString("en-IN") : String(v);
 }
-const SHOWN = new Set([...QUOTE_FIELDS.map((f) => f[0]), ...TOTAL_FIELDS.map((f) => f[0]), "items", "terms", "hans", "id", "isFinal", "supersedesQuoteId"]);
+const SHOWN = new Set([...QUOTE_FIELDS.map((f) => f[0]), ...TOTAL_FIELDS.map((f) => f[0]), "items", "terms", "hans", "id", "supersedesQuoteId"]);
 
 // ── line items ───────────────────────────────────────────────────────
 /** One line in a common shape, for pricing-engine and custom quotes alike. */
@@ -146,8 +147,11 @@ export function lineOf(it) {
   let discount = "";
   if (!isBlank(i.discountPct) && Number(i.discountPct)) discount = `${round2(i.discountPct)}%`;
   else if (!isBlank(i.discountValue) && Number(i.discountValue)) discount = i.discountType === "pct" ? `${round2(i.discountValue)}%` : `${round2(i.discountValue)}`;
+  // A catalogue line carries its own description under the product name;
+  // a custom line's description is its name.
+  const description = !isBlank(i.description) && i.description !== name ? String(i.description) : "";
   return {
-    key: code || name, name, code,
+    key: code || name, name, code, description,
     qty: isBlank(i.qty) ? "" : Number(i.qty),
     months: isBlank(i.months) ? "" : Number(i.months),
     unitPrice: isBlank(unitPrice) ? "" : round2(unitPrice),
@@ -156,6 +160,9 @@ export function lineOf(it) {
   };
 }
 export const LINE_FIELDS = [["qty", "Qty"], ["months", "Months"], ["unitPrice", "Unit price"], ["discount", "Discount"], ["lineTotal", "Line total"]];
+// Text of a line compared too (a matched line keeps its code, so a renamed or
+// re-described catalogue line is a change, shown under the item).
+export const LINE_TEXT_FIELDS = [["name", "Name"], ["description", "Description"]];
 
 // Match lines by product code (or name); a code used twice is matched in order.
 function keyed(items) {
@@ -174,7 +181,7 @@ export function diffLines(beforeItems, afterItems) {
   for (const l of a) {
     const m = bByKey.get(l.mkey);
     if (!m) { rows.push({ change: "removed", name: l.name, code: l.code, before: l, after: null, fields: [] }); continue; }
-    const fields = LINE_FIELDS.filter(([k]) => !sameValue(l[k], m[k])).map(([k]) => k);
+    const fields = [...LINE_FIELDS, ...LINE_TEXT_FIELDS].filter(([k]) => !sameValue(l[k], m[k])).map(([k]) => k);
     rows.push({ change: fields.length ? "changed" : "same", name: m.name, code: m.code, before: l, after: m, fields });
   }
   // Added lines go after the line they follow in the new quote.
@@ -261,6 +268,7 @@ export function summarizeDiff(d, { currency = "INR" } = {}) {
   const parts = [];
   const f = (k) => d.fields.find((x) => x.key === k);
   if (f("status")) parts.push(`Status ${f("status").before || "—"} → ${f("status").after || "—"}`);
+  if (f("isFinal")) parts.push(f("isFinal").after === true || f("isFinal").after === "true" ? "Marked FINAL (locked)" : "FINAL removed");
   if (f("approvalStatus")) parts.push(`Approval ${f("approvalStatus").before || "—"} → ${f("approvalStatus").after || "—"}`);
   const lines = linesSummary(d.lines);
   if (lines) parts.push(lines);
@@ -268,7 +276,7 @@ export function summarizeDiff(d, { currency = "INR" } = {}) {
   if (tot) parts.push(`Total ${fmtLakh(tot.before, currency)} → ${fmtLakh(tot.after, currency)}`);
   else if (d.totals.find((t) => t.key === "discount")) parts.push("Discount changed");
   if (d.terms.changed) parts.push("Terms edited");
-  const rest = d.fields.filter((x) => x.key !== "status" && x.key !== "approvalStatus").map((x) => x.label);
+  const rest = d.fields.filter((x) => !["status", "approvalStatus", "isFinal"].includes(x.key)).map((x) => x.label);
   if (rest.length) parts.push(`${rest.slice(0, 3).join(", ")}${rest.length > 3 ? ` +${rest.length - 3}` : ""} changed`);
   if (!parts.length && d.other.length) parts.push("Other details changed");
   return parts.join(" · ");
