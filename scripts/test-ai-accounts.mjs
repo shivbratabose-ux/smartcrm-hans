@@ -29,7 +29,13 @@ check("deleted override account falls back to the default", pick(cfg, "quoteAssi
 check("deleted default account falls back to the server secret", pick(cfg, "tenderQualification", []), ["secret", "", "EEEE"]);
 check("no account chosen → server secret (existing setups keep working)", pick({}, "x"), ["secret", "", "EEEE"]);
 check("nothing anywhere → none", pick({}, "x", [], ""), ["none", "", ""]);
-check("unsupported provider row is skipped", pick({ accountId: "g" }, "x", [{ id: "g", provider: "gemini", api_key: "AIza-dummy" }]), ["secret", "", "EEEE"]);
+check("unsupported provider row is skipped", pick({ accountId: "o" }, "x", [{ id: "o", provider: "openai", api_key: "sk-dummy-0000" }]), ["secret", "", "EEEE"]);
+const GKEY = "test-gemini-dummy-" + "g".repeat(20) + "GGGG";
+{
+  const k = resolveKey({ accountId: "acc-a", featureAccounts: { businessCard: "g" } }, "businessCard", [...rows, { id: "g", label: "Company Gemini", provider: "gemini", api_key: GKEY }], ENV);
+  check("a Gemini account is used with its provider", [k.source, k.provider, k.accountId, k.apiKey.slice(-4)], ["account", "gemini", "g", "GGGG"]);
+}
+check("the server secret is always a Claude key", resolveKey({}, "x", [], ENV).provider, "anthropic");
 
 check("mask shows last 4 only", maskKey(KEY_A), "••••AAAA");
 check("mask of a short value shows nothing", maskKey("abc"), "••••");
@@ -39,7 +45,11 @@ check("publicAccount never carries the key", [Object.keys(pub).includes("api_key
 check("checkKey accepts an Anthropic-shaped key", checkKey("anthropic", KEY_A), "");
 check("checkKey rejects other shapes", checkKey("anthropic", "AIza-not-claude"), 'That does not look like an Anthropic API key (it starts with "sk-ant-").');
 check("checkKey rejects pasted spaces", checkKey("anthropic", "sk-ant-abc def"), "The key has spaces in it. Copy it again from the Claude Console.");
-check("checkKey rejects unsupported providers", checkKey("gemini", KEY_A), 'Provider "gemini" is not supported yet.');
+check("checkKey rejects unsupported providers", checkKey("openai", KEY_A), 'Provider "openai" is not supported yet.');
+check("checkKey accepts a Gemini key (live check decides)", checkKey("gemini", GKEY), "");
+check("checkKey spots a Claude key pasted as Gemini", checkKey("gemini", KEY_A), 'That is a Claude key. Choose "Claude (Anthropic)" as the provider.');
+check("checkKey rejects a Gemini key with spaces", checkKey("gemini", "abc def ghi jkl mno pqr"), "The key has spaces in it. Copy it again from Google AI Studio.");
+check("checkKey rejects a too-short Gemini key", checkKey("gemini", "short"), "That key is too short. Copy it again from Google AI Studio.");
 check("labels are tidied and capped", [cleanLabel("  Company   Claude "), cleanLabel("x".repeat(80)).length], ["Company Claude", 60]);
 
 console.log(`\n${pass} passed, ${fail} failed`);

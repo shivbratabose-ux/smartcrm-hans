@@ -34,6 +34,8 @@
 //                         readable only here via the service role. Which
 //                         account a feature uses: ai_config.accountId /
 //                         featureAccounts (see accounts.js).
+//                         An account is Claude ("anthropic") or Google Gemini
+//                         ("gemini", via gemini.js and the Interactions API).
 //   ANTHROPIC_API_KEY   — fallback when no account is chosen. Set via:
 //                         supabase secrets set ANTHROPIC_API_KEY=sk-ant-...
 //
@@ -56,6 +58,52 @@ import Anthropic from "https://esm.sh/@anthropic-ai/sdk";
 import {
   accountIdsFor, resolveKey, checkKey, publicAccount, cleanLabel, ACCOUNT_ADMIN_ROLES,
 } from "./accounts.js";
+// Google Gemini accounts (provider "gemini") go through this adapter.
+import {
+  buildGeminiRequest, parseGeminiResponse, callGemini, checkGeminiKey, geminiErrorMessage,
+  geminiModelFor, thinkingLevelFor, chatTranscript,
+} from "./gemini.js";
+
+// One Gemini call → { outcome: "ok"|"cut_off"|"refusal"|"error", text, error, usage, model }.
+async function runGemini(apiKey: string, req: any) {
+  try {
+    const { httpStatus, data } = await callGemini({ apiKey, body: buildGeminiRequest(req) });
+    if (httpStatus < 200 || httpStatus >= 300) {
+      return { outcome: "error", text: "", error: geminiErrorMessage(httpStatus, data), usage: null, model: req.model };
+    }
+    const r = parseGeminiResponse(data);
+    return { ...r, model: r.model || req.model };
+  } catch (e) {
+    return { outcome: "error", text: "", error: `Could not reach Gemini: ${(e as Error).message}`, usage: null, model: req.model };
+  }
+}
+
+// Chat assistants (quote / targets) on a Gemini account: same response shape
+// and status codes as the Claude path, so the browser code is unchanged.
+async function chatViaGemini(o: {
+  apiKey: string; aiConfig: any; feature: string; system: string; context: unknown;
+  turns: { role: string; content: string }[]; schema: unknown; cutOffMsg: string; refusalMsg: string; caller: any;
+}) {
+  const model = geminiModelFor(o.aiConfig);
+  const r = await runGemini(o.apiKey, {
+    model,
+    system: `${o.system}\n\nCONTEXT (JSON):\n${JSON.stringify(o.context)}`,
+    text: chatTranscript(o.turns),
+    schema: o.schema,
+    thinkingLevel: "medium",
+  });
+  if (r.outcome === "refusal") return json({ ok: false, error: o.refusalMsg }, 422);
+  if (r.outcome === "cut_off") return json({ ok: false, error: o.cutOffMsg, stopReason: "max_tokens" }, 502);
+  if (r.outcome === "error") return json({ ok: false, error: r.error }, 502);
+  let result: any;
+  try { result = JSON.parse(r.text); } catch {
+    return json({ ok: false, error: "The assistant's reply could not be read. Please try again." }, 502);
+  }
+  return json({
+    ok: true, feature: o.feature, model: r.model, provider: "gemini", result, usage: r.usage,
+    generatedAt: new Date().toISOString(), generatedBy: o.caller?.name || o.caller?.id,
+  });
+}
 
 
 // Service-caller check that survives both key regimes. On new-API-key
@@ -624,8 +672,9 @@ serve(async (req) => {
         keySource: k.source,            // "account" | "secret" | "none"
         accountLabel: k.label,
         secretConfigured: !!ENV_KEY,
+        provider: k.provider,
         enabled: aiEnabled,
-        model: configuredModel,
+        model: k.provider === "gemini" ? geminiModelFor(aiConfig) : configuredModel,
         features: aiConfig?.features || {},
       });
     }
@@ -639,8 +688,10 @@ serve(async (req) => {
       const table = () => admin.from("ai_accounts");
       const missingTable = (e: any) => e && /ai_accounts/.test(String(e.message || "")) && /exist|schema cache/i.test(String(e.message || ""));
       const tableHint = "The ai_accounts table is missing. Run supabase/ai_accounts_v1.sql first.";
-      // A free models call: proves the key works without spending tokens.
-      const liveCheck = async (apiKey: string) => {
+      // Claude: a free models call proves the key works without spending
+      // tokens. Gemini: a one-word call to a paid-tier model (see gemini.js).
+      const liveCheck = async (apiKey: string, provider = "anthropic") => {
+        if (provider === "gemini") return await checkGeminiKey(apiKey);
         try {
           await new Anthropic({ apiKey }).models.retrieve("claude-haiku-4-5");
           return "";
@@ -669,7 +720,7 @@ serve(async (req) => {
         if (apiKey) {
           const bad = checkKey(provider, apiKey);
           if (bad) return json({ error: bad }, 400);
-          const live = await liveCheck(apiKey);
+          const live = await liveCheck(apiKey, provider);
           if (live) return json({ error: live }, 400);
           Object.assign(patch, { api_key: apiKey, key_last4: apiKey.slice(-4), provider });
         }
@@ -692,13 +743,15 @@ serve(async (req) => {
       // testAccount: re-check a saved key (or the server secret when id is "").
       const id = String(body.id || "");
       let apiKey = ENV_KEY;
+      let provider = "anthropic";
       if (id) {
-        const { data, error } = await table().select("api_key").eq("id", id).maybeSingle();
+        const { data, error } = await table().select("api_key, provider").eq("id", id).maybeSingle();
         if (error) return json({ error: missingTable(error) ? tableHint : error.message }, missingTable(error) ? 503 : 500);
         apiKey = data?.api_key || "";
+        provider = data?.provider || "anthropic";
       }
       if (!apiKey) return json({ error: id ? "That account no longer exists." : "No ANTHROPIC_API_KEY secret is set on the server." }, 404);
-      const live = await liveCheck(apiKey);
+      const live = await liveCheck(apiKey, provider);
       return live ? json({ error: live }, 400) : json({ ok: true, result: { works: true } });
     }
 
@@ -718,13 +771,13 @@ serve(async (req) => {
       if (aiConfig?.features?.quoteAssistant === false) {
         return json({ error: 'The "quoteAssistant" AI feature is disabled by an administrator.' }, 403);
       }
-      return await runQuoteAssistant(new Anthropic({ apiKey: key.apiKey }), body, callerProfile);
+      return await runQuoteAssistant(key, body, callerProfile, aiConfig);
     }
     if (feature === "targetsAssistant") {
       if (aiConfig?.features?.targetsAssistant === false) {
         return json({ error: 'The "targetsAssistant" AI feature is disabled by an administrator.' }, 403);
       }
-      return await runTargetsAssistant(new Anthropic({ apiKey: key.apiKey }), body, callerProfile);
+      return await runTargetsAssistant(key, body, callerProfile, aiConfig);
     }
     if (!feature || !FEATURE_SYSTEM[feature]) {
       return json({ error: `Unknown or missing feature: ${feature}` }, 400);
@@ -771,6 +824,34 @@ serve(async (req) => {
         ? "Extract the contact details from the business card in this photo."
         : `Here is the data to analyse (JSON):\n\n${payloadText}`,
     });
+
+    // ── Gemini account: same prompt, schema and response shape.
+    if (key.provider === "gemini") {
+      const gModel = geminiModelFor(aiConfig);
+      const textBlock = userBlocks[userBlocks.length - 1];
+      const r = await runGemini(key.apiKey, {
+        model: gModel,
+        system: FEATURE_SYSTEM[feature],
+        text: textBlock.text,
+        images: userBlocks.filter((b) => b.type === "image").map((b) => ({ data: b.source.data, mimeType: b.source.media_type })),
+        pdfs: userBlocks.filter((b) => b.type === "document").map((b) => ({ data: b.source.data })),
+        schema: SCHEMAS[feature],
+        thinkingLevel: thinkingLevelFor(tuning),
+      });
+      if (r.outcome === "cut_off") {
+        return json({ ok: false, error: "The response was too long and got cut off. Try a smaller document or fewer requirements.", raw: r.text, stopReason: "max_tokens" }, 502);
+      }
+      if (r.outcome === "refusal") return json({ ok: false, error: "Gemini declined this request.", stopReason: "refusal" }, 422);
+      if (r.outcome === "error") return json({ ok: false, error: r.error }, 502);
+      let gResult: any;
+      try { gResult = JSON.parse(r.text); } catch {
+        return json({ ok: false, error: "The AI response could not be parsed.", raw: r.text }, 502);
+      }
+      return json({
+        ok: true, feature, model: r.model, provider: "gemini", result: gResult, usage: r.usage,
+        generatedAt: new Date().toISOString(), generatedBy: callerProfile.name || callerProfile.id,
+      });
+    }
 
     const anthropic = new Anthropic({ apiKey: key.apiKey });
 
@@ -905,7 +986,7 @@ const QUOTE_ASSISTANT_SCHEMA = {
 
 const clip = (v: unknown, n: number) => String(v ?? "").slice(0, n);
 
-async function runQuoteAssistant(anthropic: any, body: any, caller: any) {
+async function runQuoteAssistant(key: any, body: any, caller: any, aiConfig: any) {
   const history = Array.isArray(body.messages) ? body.messages.slice(-30) : [];
   const turns = history
     .filter((m: any) => (m?.role === "user" || m?.role === "assistant") && String(m?.text || "").trim())
@@ -936,6 +1017,14 @@ async function runQuoteAssistant(anthropic: any, body: any, caller: any) {
     content: `${turns[turns.length - 1].content}\n\nCURRENT DRAFT (JSON):\n${JSON.stringify(draft).slice(0, 8000)}`,
   };
 
+  if (key.provider === "gemini") {
+    return await chatViaGemini({
+      apiKey: key.apiKey, aiConfig, feature: "quoteAssistant", system: QUOTE_ASSISTANT_SYSTEM, context, turns,
+      schema: QUOTE_ASSISTANT_SCHEMA, cutOffMsg: "The reply was cut off. Try a shorter message.",
+      refusalMsg: "The assistant could not help with that message. Please rephrase the requirement.", caller,
+    });
+  }
+  const anthropic = new Anthropic({ apiKey: key.apiKey });
   const stream = anthropic.beta.messages.stream({
     model: QUOTE_ASSISTANT_MODEL,
     max_tokens: 8000,
@@ -1025,7 +1114,7 @@ const TARGETS_ASSISTANT_SCHEMA = {
   required: ["reply", "changes"],
 };
 
-async function runTargetsAssistant(anthropic: any, body: any, caller: any) {
+async function runTargetsAssistant(key: any, body: any, caller: any, aiConfig: any) {
   const history = Array.isArray(body.messages) ? body.messages.slice(-30) : [];
   const turns = history
     .filter((m: any) => (m?.role === "user" || m?.role === "assistant") && String(m?.text || "").trim())
@@ -1053,6 +1142,14 @@ async function runTargetsAssistant(anthropic: any, body: any, caller: any) {
     })),
   };
 
+  if (key.provider === "gemini") {
+    return await chatViaGemini({
+      apiKey: key.apiKey, aiConfig, feature: "targetsAssistant", system: TARGETS_ASSISTANT_SYSTEM, context, turns,
+      schema: TARGETS_ASSISTANT_SCHEMA, cutOffMsg: "The reply was cut off. Try asking for fewer changes at once.",
+      refusalMsg: "The assistant could not help with that message. Please rephrase it.", caller,
+    });
+  }
+  const anthropic = new Anthropic({ apiKey: key.apiKey });
   const stream = anthropic.beta.messages.stream({
     model: TARGETS_ASSISTANT_MODEL,
     max_tokens: 16000,

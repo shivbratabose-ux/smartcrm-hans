@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { Sparkles, KeyRound, CheckCircle2, AlertTriangle, Loader2, RefreshCw, Plus, Trash2, X } from "lucide-react";
 import { INIT_USERS } from "../data/constants";
-import { DEFAULT_AI_CONFIG, AI_MODELS, AI_FEATURES, getAiStatus, aiListAccounts, aiSaveAccount, aiDeleteAccount, aiTestAccount } from "../utils/ai";
+import { DEFAULT_AI_CONFIG, AI_MODELS, GEMINI_MODELS, AI_PROVIDERS, providerLabel, AI_FEATURES, getAiStatus, aiListAccounts, aiSaveAccount, aiDeleteAccount, aiTestAccount } from "../utils/ai";
 
 // ═══════════════════════════════════════════════════════════════════
 // AI SETTINGS — admin panel for the optional Claude-powered assistant
@@ -85,7 +85,7 @@ export default function AiSettings({ aiConfig, onSave, currentUser, orgUsers }) 
   const saveAccount = async () => {
     if (!form) return;
     setAccBusy("save"); setAccErr("");
-    const res = await aiSaveAccount({ id: form.id, label: form.label, apiKey: form.apiKey });
+    const res = await aiSaveAccount({ id: form.id, label: form.label, provider: form.provider || "anthropic", apiKey: form.apiKey });
     setAccBusy("");
     if (!res?.ok) { setAccErr(res?.error || "Couldn't save the account."); return; }
     const acc = res.result?.account;
@@ -129,13 +129,16 @@ export default function AiSettings({ aiConfig, onSave, currentUser, orgUsers }) 
 
   const setEnabled = (v) => persist({ ...cfg, enabled: v });
   const setModel = (m) => persist({ ...cfg, model: m });
+  const setGeminiModel = (m) => persist({ ...cfg, geminiModel: m });
+  const hasGemini = (accounts || []).some(a => a.provider === "gemini");
+  const hasClaude = secretSet === true || (accounts || []).some(a => (a.provider || "anthropic") === "anthropic");
   const setFeature = (key, v) => persist({ ...cfg, features: { ...cfg.features, [key]: v } });
 
   if (!isAdmin) {
     return (
       <div>
         <div className="pg-head">
-          <div><div className="pg-title">AI Assistant</div><div className="pg-sub">Claude-powered decision support</div></div>
+          <div><div className="pg-title">AI Assistant</div><div className="pg-sub">AI decision support (Claude or Google Gemini)</div></div>
         </div>
         <div className="card" style={{ padding: 24, maxWidth: 640, display: "flex", gap: 10 }}>
           <AlertTriangle size={18} style={{ color: "var(--warn,#b7791f)", flexShrink: 0 }} />
@@ -155,7 +158,7 @@ export default function AiSettings({ aiConfig, onSave, currentUser, orgUsers }) 
           <div className="pg-title" style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <Sparkles size={18} style={{ color: "var(--brand)" }} /> AI Assistant
           </div>
-          <div className="pg-sub">Optional Claude-powered decision support — suggestions only, never automatic actions.{saving ? " · Saving…" : ""}</div>
+          <div className="pg-sub">Optional AI decision support (Claude or Google Gemini): suggestions only, never automatic actions.{saving ? " · Saving…" : ""}</div>
         </div>
         <div className="pg-actions">
           <button className="btn" onClick={checkStatus} disabled={checking}>
@@ -171,15 +174,15 @@ export default function AiSettings({ aiConfig, onSave, currentUser, orgUsers }) 
           <div style={{ display: "flex", alignItems: "center", gap: 10, fontWeight: 600 }}>
             <KeyRound size={16} /> AI accounts (API keys)
             {form === null && (
-              <button className="btn btn-sm btn-primary" style={{ marginLeft: "auto" }} onClick={() => { setForm({ label: "", apiKey: "" }); setAccErr(""); }}>
+              <button className="btn btn-sm btn-primary" style={{ marginLeft: "auto" }} onClick={() => { setForm({ label: "", provider: "anthropic", apiKey: "" }); setAccErr(""); }}>
                 <Plus size={13} /> Add account
               </button>
             )}
           </div>
           <p style={{ margin: "8px 0 10px", color: "var(--muted,#667)", fontSize: 13 }}>
-            Add the company&apos;s Claude API key, or several (for example a separate key for a pilot team), and choose which one each
-            feature uses. Keys are kept on the server: only an Admin, MD or Director can add, replace or delete them, and after saving
-            only the last 4 characters are shown. Claude (Anthropic) keys are supported.
+            Add the company&apos;s AI keys, or several (for example a company Claude key and a Gemini key for a pilot team), and choose
+            which one each feature uses. Keys are kept on the server: only an Admin, MD or Director can add, replace or delete them, and
+            after saving only the last 4 characters are shown. Claude (Anthropic) and Google Gemini keys are supported.
           </p>
 
           {form && (
@@ -190,19 +193,31 @@ export default function AiSettings({ aiConfig, onSave, currentUser, orgUsers }) 
               </div>
               <div className="form-row">
                 <div className="form-group"><label>Name</label>
-                  <input className="inp" value={form.label} maxLength={60} placeholder="e.g. Company Claude" aria-label="Account name"
+                  <input className="inp" value={form.label} maxLength={60} placeholder={form.provider === "gemini" ? "e.g. Company Gemini" : "e.g. Company Claude"} aria-label="Account name"
                     onChange={e => setForm(f => ({ ...f, label: e.target.value }))} />
                 </div>
                 <div className="form-group"><label>Provider</label>
-                  <select className="inp" value="anthropic" disabled aria-label="Provider"><option value="anthropic">Claude (Anthropic)</option></select>
+                  <select className="inp" value={form.provider || "anthropic"} disabled={!!form.id} aria-label="Provider"
+                    title={form.id ? "To switch provider, add a new account" : undefined}
+                    onChange={e => setForm(f => ({ ...f, provider: e.target.value }))}>
+                    {AI_PROVIDERS.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+                  </select>
                 </div>
               </div>
               <div className="form-group"><label>{form.id ? "New API key (leave empty to keep the current one)" : "API key"}</label>
                 <input className="inp" type="password" autoComplete="off" spellCheck={false} value={form.apiKey} aria-label="API key"
-                  placeholder="sk-ant-..." onChange={e => setForm(f => ({ ...f, apiKey: e.target.value }))} />
-                <div style={{ fontSize: 12, color: "var(--muted,#667)", marginTop: 4 }}>
-                  Create a key in the Claude Console (platform.claude.com → API keys). It is checked with Anthropic before it is saved.
-                </div>
+                  placeholder={form.provider === "gemini" ? "Gemini API key" : "sk-ant-..."} onChange={e => setForm(f => ({ ...f, apiKey: e.target.value }))} />
+                {form.provider === "gemini" ? (
+                  <div style={{ fontSize: 12, color: "var(--muted,#667)", marginTop: 4 }}>
+                    Create a key in Google AI Studio (aistudio.google.com → API keys) in a Google Cloud project <strong>with billing turned on</strong>.
+                    Google may use prompts sent with free-tier keys to improve its products, and people may read them, so free-tier keys are
+                    refused: the key is checked with a call to a paid-tier Gemini model before it is saved.
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 12, color: "var(--muted,#667)", marginTop: 4 }}>
+                    Create a key in the Claude Console (platform.claude.com → API keys). It is checked with Anthropic before it is saved.
+                  </div>
+                )}
               </div>
               <button className="btn btn-primary" disabled={accBusy === "save" || !form.label.trim() || (!form.id && !form.apiKey.trim())} onClick={saveAccount}>
                 {accBusy === "save" ? <Loader2 size={14} className="spin" /> : <CheckCircle2 size={14} />} {form.apiKey.trim() ? "Check key and save" : "Save"}
@@ -227,13 +242,13 @@ export default function AiSettings({ aiConfig, onSave, currentUser, orgUsers }) 
                     <td><input type="radio" name="ai-default-account" aria-label={`Use ${a.label} by default`} checked={cfg.accountId === a.id} disabled={saving} onChange={() => setDefaultAccount(a.id)} /></td>
                     <td>
                       <div style={{ fontWeight: 600 }}>{a.label}</div>
-                      <div style={{ fontSize: 12, color: "var(--muted,#667)" }}>Claude (Anthropic){a.createdBy ? ` · added by ${a.createdBy}` : ""}</div>
+                      <div style={{ fontSize: 12, color: "var(--muted,#667)" }}>{providerLabel(a.provider)}{a.createdBy ? ` · added by ${a.createdBy}` : ""}</div>
                       {accMsg[a.id] && <div style={{ fontSize: 12, color: accMsg[a.id].ok ? "var(--brand,#1B6B5A)" : "var(--danger,#c0392b)" }}>{accMsg[a.id].text}</div>}
                     </td>
                     <td style={{ fontFamily: "monospace" }}>{a.keyHint}</td>
                     <td style={{ whiteSpace: "nowrap", textAlign: "right" }}>
                       <button className="btn btn-sm" disabled={!!accBusy} onClick={() => testAccount(a.id)}>{accBusy === a.id ? <Loader2 size={13} className="spin" /> : null}Test</button>{" "}
-                      <button className="btn btn-sm" disabled={!!accBusy} onClick={() => { setForm({ id: a.id, label: a.label, apiKey: "" }); setAccErr(""); }}>Change</button>{" "}
+                      <button className="btn btn-sm" disabled={!!accBusy} onClick={() => { setForm({ id: a.id, label: a.label, provider: a.provider || "anthropic", apiKey: "" }); setAccErr(""); }}>Change</button>{" "}
                       {confirmDel === a.id
                         ? <button className="btn btn-sm" style={{ color: "var(--danger,#c0392b)" }} onClick={() => deleteAccount(a.id)}>Confirm delete</button>
                         : <button className="icon-btn" title={`Delete ${a.label}`} aria-label={`Delete ${a.label}`} disabled={!!accBusy} onClick={() => setConfirmDel(a.id)}><Trash2 size={14} /></button>}
@@ -244,7 +259,7 @@ export default function AiSettings({ aiConfig, onSave, currentUser, orgUsers }) 
                   <td><input type="radio" name="ai-default-account" aria-label="Use the server secret by default" checked={!cfg.accountId} disabled={saving} onChange={() => setDefaultAccount("")} /></td>
                   <td>
                     <div style={{ fontWeight: 600 }}>Server secret</div>
-                    <div style={{ fontSize: 12, color: "var(--muted,#667)" }}>ANTHROPIC_API_KEY on Supabase, set from a terminal</div>
+                    <div style={{ fontSize: 12, color: "var(--muted,#667)" }}>Claude key (ANTHROPIC_API_KEY) on Supabase, set from a terminal</div>
                     {accMsg.secret && <div style={{ fontSize: 12, color: accMsg.secret.ok ? "var(--brand,#1B6B5A)" : "var(--danger,#c0392b)" }}>{accMsg.secret.text}</div>}
                   </td>
                   <td style={{ fontSize: 12, color: "var(--muted,#667)" }}>{secretSet === true ? "set" : secretSet === false ? "not set" : "—"}</td>
@@ -267,7 +282,7 @@ export default function AiSettings({ aiConfig, onSave, currentUser, orgUsers }) 
               </span>
             ) : keyConfigured === true ? (
               <span style={{ color: "var(--brand,#1B6B5A)", display: "inline-flex", gap: 6, alignItems: "center" }}>
-                <CheckCircle2 size={14} /> {status?.keySource === "account" ? `AI calls use the account “${status.accountLabel}” unless a feature below picks another.` : "AI calls use the server secret unless a feature below picks an account."}
+                <CheckCircle2 size={14} /> {status?.keySource === "account" ? `AI calls use the account “${status.accountLabel}” (${providerLabel(status.provider)}) unless a feature below picks another.` : "AI calls use the server secret unless a feature below picks an account."}
               </span>
             ) : keyConfigured === false ? (
               <span style={{ color: "var(--warn,#b7791f)", display: "inline-flex", gap: 6, alignItems: "center" }}>
@@ -293,7 +308,7 @@ supabase functions deploy ai-claude`}</pre>
           <div>
             <div style={{ fontWeight: 600 }}>Enable AI features</div>
             <div style={{ fontSize: 13, color: "var(--muted,#667)", marginTop: 2 }}>
-              Off by default. When off, no AI buttons appear anywhere and nothing is ever sent to Claude.
+              Off by default. When off, no AI buttons appear anywhere and nothing is ever sent to an AI provider.
             </div>
           </div>
           <Switch on={!!cfg.enabled} onChange={setEnabled} disabled={saving} />
@@ -301,13 +316,25 @@ supabase functions deploy ai-claude`}</pre>
 
         {/* ── Model + features (only meaningful when enabled) ───── */}
         <div className="card" style={{ padding: 18, opacity: cfg.enabled ? 1 : 0.55 }}>
-          <div style={{ fontWeight: 600, marginBottom: 10 }}>Model</div>
-          <select className="inp" value={cfg.model} onChange={e => setModel(e.target.value)} disabled={!cfg.enabled || saving} style={{ maxWidth: 420 }}>
-            {AI_MODELS.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
-          </select>
-          <div style={{ fontSize: 12, color: "var(--muted,#667)", marginTop: 6 }}>
-            Opus is the most capable; Haiku is the cheapest for high-volume use. Cost scales with usage.
-          </div>
+          {(hasClaude || !hasGemini) && (<>
+            <div style={{ fontWeight: 600, marginBottom: 10 }}>{hasGemini ? "Claude model" : "Model"}</div>
+            <select className="inp" aria-label="Claude model" value={cfg.model} onChange={e => setModel(e.target.value)} disabled={!cfg.enabled || saving} style={{ maxWidth: 420 }}>
+              {AI_MODELS.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
+            </select>
+            <div style={{ fontSize: 12, color: "var(--muted,#667)", marginTop: 6 }}>
+              Opus is the most capable; Haiku is the cheapest for high-volume use. Cost scales with usage.
+            </div>
+          </>)}
+          {hasGemini && (<>
+            <div style={{ fontWeight: 600, margin: hasClaude ? "16px 0 10px" : "0 0 10px" }}>Gemini model</div>
+            <select className="inp" aria-label="Gemini model" value={cfg.geminiModel || "gemini-4-neon"} onChange={e => setGeminiModel(e.target.value)} disabled={!cfg.enabled || saving} style={{ maxWidth: 420 }}>
+              {GEMINI_MODELS.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
+            </select>
+            <div style={{ fontSize: 12, color: "var(--muted,#667)", marginTop: 6 }}>
+              Used by every feature that runs on a Gemini account. Neon and Carbon need a paid Gemini API key. The chat assistants
+              (Quote and Targets) use Claude Opus 5.5 on Claude accounts and this model on Gemini accounts.
+            </div>
+          </>)}
 
           <div style={{ fontWeight: 600, margin: "18px 0 10px" }}>Features</div>
           <div style={{ display: "grid", gap: 10 }}>
@@ -323,7 +350,7 @@ supabase functions deploy ai-claude`}</pre>
                       value={cfg.featureAccounts?.[f.key] || ""} disabled={!cfg.enabled || saving}
                       onChange={e => setFeatureAccount(f.key, e.target.value)}>
                       <option value="">Default account</option>
-                      {accounts.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}
+                      {accounts.map(a => <option key={a.id} value={a.id}>{a.label}{a.provider === "gemini" ? " (Gemini)" : ""}</option>)}
                     </select>
                   )}
                   <Switch on={cfg.features?.[f.key] !== false} onChange={v => setFeature(f.key, v)} disabled={!cfg.enabled || saving} />
@@ -336,8 +363,8 @@ supabase functions deploy ai-claude`}</pre>
         {/* ── Privacy / governance note ─────────────────────────── */}
         <div className="card" style={{ padding: 18, fontSize: 12.5, color: "var(--muted,#667)" }}>
           <strong style={{ color: "var(--ink,#1a2230)" }}>How your data is used:</strong> when a feature runs, only the
-          specific record’s fields (or the document you upload) are sent to Anthropic’s Claude API to generate a
-          suggestion. The AI never edits records, sends messages, or makes decisions on its own — a person always
+          specific record’s fields (or the document you upload) are sent to the AI provider of the account that feature
+          uses (Anthropic’s Claude API, or Google’s Gemini API with store off) to generate a suggestion. The AI never edits records, sends messages, or makes decisions on its own — a person always
           reviews and chooses what to keep.
         </div>
       </div>

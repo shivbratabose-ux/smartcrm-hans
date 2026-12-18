@@ -25,6 +25,7 @@ import { supabase, isSupabaseConfigured } from "../lib/supabase";
 export const DEFAULT_AI_CONFIG = {
   enabled: false,
   model: "claude-opus-4-8",
+  geminiModel: "gemini-4-neon",   // used by Google Gemini accounts
   features: {
     tenderQualification: true,
     bidRecommendation: true,
@@ -43,6 +44,19 @@ export const DEFAULT_AI_CONFIG = {
     targetsAssistant: true,
   },
 };
+
+// Google Gemini models (must match supabase/functions/ai-claude/gemini.js).
+export const GEMINI_MODELS = [
+  { id: "gemini-4-neon", label: "Gemini 4 Neon: strong and fast (recommended)" },
+  { id: "gemini-4-carbon", label: "Gemini 4 Carbon: deepest reasoning, slowest" },
+  { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen: fast, lower cost" },
+  { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite: fastest, lowest cost" },
+];
+export const AI_PROVIDERS = [
+  { id: "anthropic", label: "Claude (Anthropic)" },
+  { id: "gemini", label: "Google Gemini" },
+];
+export const providerLabel = (id) => AI_PROVIDERS.find(p => p.id === id)?.label || id || "Claude (Anthropic)";
 
 export const AI_MODELS = [
   { id: "claude-opus-5-5", label: "Claude Opus 5.5 — newest, most capable" },
