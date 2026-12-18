@@ -524,7 +524,17 @@ export default function HansQuoteBuilder({
   const repriced = startsFrozen && !frozen;
 
   // ── Save ────────────────────────────────────────────────────────────
-  const canSave = oppId && party.name && (!hostingNeeded || hosting) && picked.length > 0 && missingRateLines.length === 0 && (!hasOneTime || milestoneSum === 100) && orbisBlocks.length === 0;
+  // What still stops the save, in words: shown under the button so the rep knows what to fix.
+  const saveBlockers = [
+    !oppId && "pick an opportunity",
+    !party.name && "pick a party",
+    hostingNeeded && !hosting && "choose hosting (Hans / Client)",
+    picked.length === 0 && "add at least one line",
+    missingRateLines.length > 0 && `enter the rate for ${missingRateLines.length} line${missingRateLines.length > 1 ? "s" : ""} with no rate`,
+    hasOneTime && milestoneSum !== 100 && `make the payment milestones total 100% (now ${milestoneSum}%)`,
+    orbisBlocks.length > 0 && `correct the OrbisOne check${orbisBlocks.length > 1 ? "s" : ""} in red above`,
+  ].filter(Boolean);
+  const canSave = saveBlockers.length === 0;
 
   // Advisory billing-completeness hint (doesn't block save — the engine only
   // needs opp + party + a priced line). Mirrors the Custom Quote's verify intent.
@@ -1252,7 +1262,7 @@ export default function HansQuoteBuilder({
                   {needsApproval ? "Save (route for approval)" : "Save quote"}
                 </button>
               </div>
-              {!canSave && <div style={{ fontSize: 10.5, color: "var(--text3)", marginTop: 6, textAlign: "center" }}>Pick an opportunity, a party{hostingNeeded ? ", hosting (Hans / Client)" : ""}, at least one priced line (no missing rates).</div>}
+              {!canSave && <div style={{ fontSize: 10.5, color: "#B91C1C", marginTop: 6, textAlign: "center" }}>To save, {saveBlockers.join("; ")}.</div>}
               {canSave && billingMissing.length > 0 && (
                 <div style={{ fontSize: 10.5, color: "#B45309", marginTop: 6, textAlign: "center", cursor: "pointer" }} onClick={() => setShowBilling(true)} title="Open Billing & tax details">
                   {billingMissing.length} billing detail{billingMissing.length > 1 ? "s" : ""} missing: {billingMissing.join(", ")} — click to complete.
