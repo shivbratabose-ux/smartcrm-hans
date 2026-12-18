@@ -46,6 +46,7 @@ import { toLocalISODate } from "../utils/helpers";
 import { allocateDocNo } from "../lib/db";
 import { newQuoteId, nextQuoteNo, officeOf } from "../lib/quotation/docNumbers";
 import { HOSTING_OPTIONS, HOSTING_LABEL } from "../lib/quotation/handover";
+import { diffQuotes, summarizeDiff } from "../lib/quotation/quoteHistory";
 import { quoteProductOptions, rowSections, productsFromOpp, productsFromLines, productIdOfRow, lineForRow, chipLabel, rowPriceHint } from "../lib/quotation/quoteProducts";
 
 const today = () => toLocalISODate();
@@ -689,6 +690,12 @@ export default function HansQuoteBuilder({
     // Edit → replace by id (preserving other fields like changeLog/emailLog);
     // create → append.
     if (isEdit && repriced) quote.changeLog = [...(editQuote.changeLog || []), { id: `ce_${Date.now()}`, at: new Date().toISOString(), by: currentUser, field: "pricing", from: "rates agreed on the quote", to: "current price list", note: "Re-priced from the Pricing Master" }];
+    // An edit says what it changed in the quote's change log (the History
+    // panel has the line-by-line before → after).
+    if (isEdit) {
+      const d = diffQuotes(editQuote, { ...editQuote, ...quote });
+      if (d.hasChanges) quote.changeLog = [...(quote.changeLog || editQuote.changeLog || []), { id: `ce_${Date.now()}_e`, at: new Date().toISOString(), by: currentUser, field: "quote", from: "", to: summarizeDiff(d, { currency }), note: "" }];
+    }
     if (isEdit) setQuotes(p => p.map(r => r.id === id ? { ...r, ...quote } : r));
     else setQuotes(p => [...p, quote]);
     setSaved(quote);

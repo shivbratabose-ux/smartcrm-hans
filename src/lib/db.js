@@ -1350,6 +1350,32 @@ export async function allocateDocNo(kind, min) {
   }
 }
 
+/**
+ * Saved states of these quotes, from quotation_versions (written by a
+ * trigger: supabase/quotation_versions_v1.sql). Snapshots come back in the
+ * app's field names. { rows, error } — error "missing" when the migration
+ * has not been run yet.
+ */
+export async function loadQuoteVersions(quoteIds) {
+  const ids = (quoteIds || []).filter(Boolean);
+  if (!isSupabaseConfigured || !ids.length) return { rows: [], error: "" };
+  try {
+    const { data, error } = await supabase.from("quotation_versions")
+      .select("id, quote_id, changed_at, changed_by, kind, note, snapshot")
+      .in("quote_id", ids).order("changed_at", { ascending: false }).limit(1000); // newest 1000; the panel sorts
+    if (error) {
+      const missing = error.code === "42P01" || error.code === "PGRST205" || /quotation_versions/.test(error.message || "");
+      return { rows: [], error: missing ? "missing" : (error.message || "Could not load the history") };
+    }
+    return { rows: (data || []).map((r) => ({
+      id: r.id, quoteId: r.quote_id, changedAt: r.changed_at, changedBy: r.changed_by || "", kind: r.kind, note: r.note || "",
+      snapshot: toCamel(r.snapshot || {}, "quotes"),
+    })), error: "" };
+  } catch (e) {
+    return { rows: [], error: String(e?.message || e) };
+  }
+}
+
 export async function loadUserTableViews(userId, module) {
   if (!userId || !module) return [];
   if (!isSupabaseConfigured) return lsLoadViews(userId, module);

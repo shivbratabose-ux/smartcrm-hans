@@ -26,6 +26,7 @@
     "test:digest": "node scripts/test-activity-digest.mjs",
     "test:docnos": "node scripts/test-doc-numbers.mjs",
     "test:handover": "node scripts/test-quote-handover.mjs",
+    "test:quotehistory": "node scripts/test-quote-history.mjs",
     "test:assistant": "node scripts/test-quote-assistant.mjs",
     "test:productgroups": "node scripts/test-product-groups.mjs",
     "test:amc": "node scripts/test-amc.mjs",
