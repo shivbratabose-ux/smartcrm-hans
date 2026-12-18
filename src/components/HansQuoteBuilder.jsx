@@ -689,14 +689,23 @@ export default function HansQuoteBuilder({
     };
     // Edit → replace by id (preserving other fields like changeLog/emailLog);
     // create → append.
-    if (isEdit && repriced) quote.changeLog = [...(editQuote.changeLog || []), { id: `ce_${Date.now()}`, at: new Date().toISOString(), by: currentUser, field: "pricing", from: "rates agreed on the quote", to: "current price list", note: "Re-priced from the Pricing Master" }];
-    // An edit says what it changed in the quote's change log (the History
-    // panel has the line-by-line before → after).
+    // An edit adds to the quote's change log as it is now (an approval or a
+    // customer accept may have landed while the builder was open): what it
+    // changed (the History panel has the line-by-line before → after), and a
+    // re-price.
     if (isEdit) {
-      const d = diffQuotes(editQuote, { ...editQuote, ...quote });
-      if (d.hasChanges) quote.changeLog = [...(quote.changeLog || editQuote.changeLog || []), { id: `ce_${Date.now()}_e`, at: new Date().toISOString(), by: currentUser, field: "quote", from: "", to: summarizeDiff(d, { currency }), note: "" }];
+      const at = new Date().toISOString();
+      setQuotes(p => p.map(r => {
+        if (r.id !== id) return r;
+        const next = { ...r, ...quote };
+        const d = diffQuotes(r, next);
+        const added = [
+          ...(repriced ? [{ id: `ce_${Date.now()}`, at, by: currentUser, field: "pricing", from: "rates agreed on the quote", to: "current price list", note: "Re-priced from the Pricing Master" }] : []),
+          ...(d.hasChanges ? [{ id: `ce_${Date.now()}_e`, at, by: currentUser, field: "quote", from: "", to: summarizeDiff(d, { currency }), note: "" }] : []),
+        ];
+        return { ...next, changeLog: [...(r.changeLog || []), ...added] };
+      }));
     }
-    if (isEdit) setQuotes(p => p.map(r => r.id === id ? { ...r, ...quote } : r));
     else setQuotes(p => [...p, quote]);
     setSaved(quote);
   };

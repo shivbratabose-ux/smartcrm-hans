@@ -35,10 +35,19 @@ export function snapshotOf(quote) {
 const isBlank = (v) => v === undefined || v === null || v === "" || (Array.isArray(v) && v.length === 0)
   || (typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === 0);
 const isNumLike = (v) => typeof v === "number" || (typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v)));
-/** Same value for history purposes: blanks are equal, "5" equals 5, objects compare by content. */
+// The database writes an empty number as 0 and an unset flag as false, so
+// 0 / false read the same as blank.
+const isNil = (v) => isBlank(v) || v === 0 || v === "0" || v === false;
+const ISO_TS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
+/**
+ * Same value for history purposes: blank, 0 and false are equal; "5" equals 5;
+ * one instant in two time-stamp forms (…Z / …+00:00) is equal; objects
+ * compare by content.
+ */
 export function sameValue(a, b) {
-  if (isBlank(a) && isBlank(b)) return true;
+  if (isNil(a) && isNil(b)) return true;
   if (isBlank(a) || isBlank(b)) return false;
+  if (typeof a === "string" && typeof b === "string" && ISO_TS.test(a) && ISO_TS.test(b)) return Date.parse(a) === Date.parse(b);
   if (isNumLike(a) && isNumLike(b)) return Math.abs(Number(a) - Number(b)) < 1e-9;
   if (typeof a === "object" || typeof b === "object") return stable(a) === stable(b);
   return String(a) === String(b);
@@ -182,9 +191,13 @@ export function diffLines(beforeItems, afterItems) {
 
 // ── terms ────────────────────────────────────────────────────────────
 /** The T&C text as printed: the rep's edited text on an engine quote, else quote.terms. */
+// The database keeps quote.terms as a list, split at ";" (db.js
+// coerceToTextArray): read a typed string the same way so the two match.
 export function termsTextOf(q) {
-  const t = q?.hans?.termsText || q?.terms || "";
-  return (Array.isArray(t) ? t.join("\n") : String(t)).replace(/\r\n/g, "\n").trim();
+  if (q?.hans?.termsText) return String(q.hans.termsText).replace(/\r\n/g, "\n").trim();
+  const t = q?.terms;
+  const parts = Array.isArray(t) ? t.map((s) => String(s ?? "")) : String(t ?? "").split(/;/);
+  return parts.map((s) => s.replace(/\r\n/g, "\n").trim()).filter(Boolean).join("\n");
 }
 /** Line-by-line comparison (longest common subsequence): [{op:"same"|"add"|"del", text}]. */
 export function diffText(before, after) {

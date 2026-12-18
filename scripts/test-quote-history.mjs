@@ -43,7 +43,8 @@ check("the SQL trigger leaves out the same columns", (() => {
 console.log("\nValues compare as people read them");
 check("blank equals blank", [sameValue("", null), sameValue(undefined, []), sameValue({}, "")], [true, true, true]);
 check("'5' equals 5", sameValue("5", 5), true);
-check("0 is not blank", sameValue(0, ""), false);
+check("0 and false read as blank (the database stores an empty number as 0)", [sameValue(0, ""), sameValue(false, undefined), sameValue(0, 5)], [true, true, false]);
+check("one instant, two time-stamp forms", [sameValue("2026-12-01T10:00:00.000Z", "2026-12-01T10:00:00+00:00"), sameValue("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z")], [true, false]);
 check("objects by content, any key order", sameValue({ a: 1, b: [1, 2] }, { b: [1, 2], a: 1 }), true);
 
 console.log("\nLine items: engine and custom quotes read the same way");
@@ -65,6 +66,7 @@ check("lines summary", linesSummary(rows), "1 line added, 1 line removed, 1 line
 console.log("\nTerms: line-by-line");
 check("engine quote uses the edited T&C text", termsTextOf(engine).split("\n").length, 3);
 check("array terms (database column) joined", termsTextOf({ terms: ["One", "Two"] }), "One\nTwo");
+check("typed terms read as the database stores them", termsTextOf({ terms: "Payment 30 days; GST extra" }), termsTextOf({ terms: ["Payment 30 days", "GST extra"] }));
 check("one line edited", diffText("a\nb\nc", "a\nB\nc").map((o) => `${o.op}:${o.text}`), ["same:a", "del:b", "add:B", "same:c"]);
 check("line added at the end", diffText("a", "a\nz").map((o) => o.op), ["same", "add"]);
 
@@ -108,6 +110,16 @@ check("revision step says so", tl[2].summary.startsWith("Revised from v1 · "), 
 check("row moved on since its last recorded state → 'current' entry", buildTimeline([{ ...v2, total: 9 }], versions).map((e) => e.kind), ["created", "changed", "current"]);
 check("unchanged saves marked", buildTimeline([engine], [versions[1], { ...versions[1], id: 3, changedAt: "2026-12-03T10:00:00Z", kind: "changed" }]).map((e) => e.unchanged), [false, true]);
 check("baseline wording", buildTimeline([engine], [{ ...versions[1], kind: "baseline", changedBy: "" }])[0].summary, "History starts here");
+// A snapshot as it comes back from the database (to_jsonb + toCamel) for the
+// row the app holds right after a save: other time-stamp form, terms split
+// into a list, empty numbers as 0, columns the app never sets.
+const custom = { id: "q_c1", quoteNo: "HI/QT/TEST/002", version: 1, status: "Sent", approvalStatus: "Approved", approvedAt: "2026-12-02T09:30:00.000Z",
+  approvalRequestedAt: "2026-12-02T09:00:00.000Z", terms: "Payment 30 days; GST extra", creditDays: "", discount: "", total: 1.2,
+  items: [{ description: "Support hours", qty: 5, unitPrice: 2000, amount: 10000 }], changeLog: [], emailLog: [] };
+const dbShaped = { ...snapshotOf(custom), approvedAt: "2026-12-02T09:30:00+00:00", approvalRequestedAt: "2026-12-02T09:00:00+00:00",
+  terms: ["Payment 30 days", "GST extra"], creditDays: 0, discount: 0, tax_rate: 0, sentDate: null };
+check("database snapshot of the same quote → no phantom 'Now' entry", buildTimeline([custom], [{ id: 7, quoteId: "q_c1", changedAt: "2026-12-02T09:30:00Z", changedBy: "u_md", kind: "changed", note: "", snapshot: dbShaped }]).map((e) => e.kind), ["changed"]);
+check("…and the engine quote likewise", buildTimeline([{ ...engine, approvalRequestedAt: "2026-12-01T10:00:00.000Z" }], [{ ...versions[1], snapshot: { ...snapshotOf(engine), approvalRequestedAt: "2026-12-01T10:00:00+00:00", creditDays: 0 } }]).map((e) => e.kind), ["created"]);
 check("a quote with no history at all still opens", buildTimeline([engine], []).map((e) => [e.kind, e.summary]), [["current", "As it stands now"]]);
 
 console.log("\nLocal test mode: snapshots kept in the browser");
