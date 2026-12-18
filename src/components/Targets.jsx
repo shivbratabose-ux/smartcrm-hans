@@ -1,4 +1,4 @@
-import { useState, useMemo, Fragment } from "react";
+import { useState, useMemo, useRef, Fragment } from "react";
 import { Plus, Edit2, Trash2, Check, Download, Target, TrendingUp, TrendingDown, Users, Package, GitBranch, X, ClipboardPaste, Sparkles, Send, RotateCcw, AlertTriangle } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, LabelList } from "recharts";
 import { PRODUCTS, PROD_MAP, TEAM, TEAM_MAP } from '../data/constants';
@@ -668,7 +668,10 @@ function Targets({ targets, setTargets, opps = [], callReports = [], leads = [],
   // Paste box: parse → plan against ALL targets → preview → apply the valid rows.
   const curPeriod = periodOf(today);
   const aiOn = isAiFeatureOn(aiConfig, "targetsAssistant");
-  const openPaste = (mode) => setPaste({ mode, text: "", period: curPeriod, msgs: [], input: "", busy: false, err: "", aiChanges: [] });
+  // Each chat gets a number; a reply that arrives after the box was closed,
+  // reopened or started over belongs to an old chat and is dropped.
+  const chatSeq = useRef(0);
+  const openPaste = (mode) => { chatSeq.current += 1; setPaste({ mode, text: "", period: curPeriod, msgs: [], input: "", busy: false, err: "", aiChanges: [] }); };
   const pastePlan = useMemo(() => {
     if (!paste) return [];
     let rows;
@@ -692,6 +695,7 @@ function Targets({ targets, setTargets, opps = [], callReports = [], leads = [],
     const updates = new Map(pasteChanges.filter(r => r.status === "update").map(r => [r.after.id, sanitizeObj(r.after)]));
     const adds = pasteChanges.filter(r => r.status === "add").map(r => sanitizeObj(r.after));
     setTargets(p => [...p.map(t => updates.get(t.id) || t), ...adds]);
+    chatSeq.current += 1;
     setPaste(null);
   };
   // Ask AI: send the chat + what this user can see; nothing is saved until Apply.
@@ -699,6 +703,7 @@ function Targets({ targets, setTargets, opps = [], callReports = [], leads = [],
     const text = (paste?.input || "").trim();
     if (!text || paste.busy) return;
     const msgs = [...paste.msgs, { role: "user", text }];
+    const seq = chatSeq.current;
     setPaste(p => ({ ...p, msgs, input: "", busy: true, err: "" }));
     const context = {
       currentPeriod: curPeriod,
@@ -715,6 +720,7 @@ function Targets({ targets, setTargets, opps = [], callReports = [], leads = [],
     const call = (import.meta.env.DEV && typeof window !== "undefined" && window.__targetsAssistantMock) || aiTargetsAssistant;
     let res;
     try { res = await call({ messages: msgs, context }); } catch (e) { res = { ok: false, error: e?.message }; }
+    if (seq !== chatSeq.current) return;   // closed or started over meanwhile
     setPaste(p => !p ? p : res?.ok
       ? { ...p, busy: false, msgs: [...msgs, { role: "assistant", text: res.result?.reply || "Here are the changes." }],
           aiChanges: Array.isArray(res.result?.changes) ? res.result.changes : [] }
@@ -1222,9 +1228,9 @@ function Targets({ targets, setTargets, opps = [], callReports = [], leads = [],
       </div>
 
       {paste && (
-        <Modal title={paste.mode === "ai" ? "Update targets by chatting with AI" : "Update targets by paste or text"} onClose={() => setPaste(null)} lg
+        <Modal title={paste.mode === "ai" ? "Update targets by chatting with AI" : "Update targets by paste or text"} onClose={() => { chatSeq.current += 1; setPaste(null); }} lg
           footer={<>
-            <button className="btn btn-sec" onClick={() => setPaste(null)}>Cancel</button>
+            <button className="btn btn-sec" onClick={() => { chatSeq.current += 1; setPaste(null); }}>Cancel</button>
             <button className="btn btn-primary" disabled={!pasteChanges.length} onClick={applyPaste}>
               <Check size={14}/>{pasteChanges.length ? `Apply ${pasteChanges.length} change${pasteChanges.length > 1 ? "s" : ""}` : "Apply"}
             </button>
@@ -1259,7 +1265,7 @@ function Targets({ targets, setTargets, opps = [], callReports = [], leads = [],
                   placeholder="e.g. Give Ravi 10% more than his Q3 achievement for Q4"
                   style={{flex:1,resize:"none",padding:"8px 10px",border:"1.5px solid var(--border)",borderRadius:8,fontSize:12.5,fontFamily:"inherit"}}/>
                 <button className="btn btn-primary" disabled={paste.busy || !paste.input.trim()} onClick={sendAi} title="Send (Enter)"><Send size={14}/></button>
-                <button className="icon-btn" title="Start over" onClick={() => setPaste(p => ({ ...p, msgs: [], aiChanges: [], err: "" }))}><RotateCcw size={14}/></button>
+                <button className="icon-btn" title="Start over" onClick={() => { chatSeq.current += 1; setPaste(p => ({ ...p, msgs: [], aiChanges: [], err: "", busy: false })); }}><RotateCcw size={14}/></button>
               </div>
             </div>
           ) : (<>

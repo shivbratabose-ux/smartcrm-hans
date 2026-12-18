@@ -880,7 +880,7 @@ const TARGETS_ASSISTANT_MODEL = "claude-opus-5-5";
 
 const TARGETS_ASSISTANT_SYSTEM = `You help a sales manager at Hans Infomatic set or change sales targets (goals) in the CRM by chatting.
 
-Each turn you get the conversation and CONTEXT: the people (id, name, role, who they report to), the products, the verticals, the current period, and the existing targets with what has been achieved so far. Amounts are in ₹ lakh (1 Cr = 100 lakh). A period is "YYYY-Qn", where YYYY is the year the financial year starts (April): Q1 = Apr–Jun, Q2 = Jul–Sep, Q3 = Oct–Dec, Q4 = Jan–Mar. "FY27" means 2026-27.
+Each turn you get the conversation and CONTEXT: ME (the signed-in user who is chatting), the people (id, name, role, who they report to), the products, the verticals, the current period, and the existing targets with what has been achieved so far. Amounts are in ₹ lakh (1 Cr = 100 lakh). A period is "YYYY-Qn", where YYYY is the year the financial year starts (April): Q1 = Apr–Jun, Q2 = Jul–Sep, Q3 = Oct–Dec, Q4 = Jan–Mar. "FY27" means 2026-27.
 
 Return the complete list of changes the user wants, as worked out over the whole conversation so far (not only the newest message):
 - userId: an exact id from PEOPLE. If a name fits more than one person, or nobody, ask instead of guessing and leave that change out.
@@ -891,6 +891,8 @@ Return the complete list of changes the user wants, as worked out over the whole
 - why: a few words on how you worked out the number, e.g. "Q2 achieved 12L + 10%".
 - One change per person + period + product + vertical. A change to an existing target uses that target's product and vertical.
 - Work out percentages, splits and totals yourself from CONTEXT and round amounts to 2 decimals. Never change achieved figures; they come from won deals.
+
+"I", "me" and "my" mean ME. "My team" means the people who report to ME, directly or through someone who does (follow reportsTo).
 
 Do not invent targets the user did not ask for. If the request is unclear, ask one or two short questions and return only the changes you are sure of.
 
@@ -937,6 +939,8 @@ async function runTargetsAssistant(anthropic: any, body: any, caller: any) {
   const ctx = body.context || {};
   const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
   const context = {
+    // The caller comes from the verified session, not from the client.
+    me: { id: clip(caller?.id, 60), name: clip(caller?.name, 120) },
     currentPeriod: clip(ctx.currentPeriod, 10),
     people: (Array.isArray(ctx.people) ? ctx.people : []).slice(0, 500).map((u: any) => ({
       id: clip(u.id, 60), name: clip(u.name, 120), role: clip(u.role, 40), reportsTo: clip(u.reportsTo, 60),
