@@ -9,7 +9,7 @@
 // ═══════════════════════════════════════════════════════════════════
 import { useState } from "react";
 import { Sparkles, X, Check, AlertTriangle, Flag, Package, Calendar, Users, ListChecks, Handshake, ArrowRight } from "lucide-react";
-import { Modal } from "./shared";
+import { Modal, TypeaheadSelect } from "./shared";
 import { aiEmailAnalysis, isAiFeatureOn } from "../utils/ai";
 import { uid, today } from "../utils/helpers";
 import { notify } from "../utils/toast";
@@ -114,10 +114,9 @@ export default function EmailAiPanel({ onClose, onSaveComm, onCreateActivity, ac
           </select>
         </div>
         <div className="form-group"><label>Link to Opportunity</label>
-          <select value={oppId} onChange={e => setOppId(e.target.value)}>
-            <option value="">— None —</option>
-            {opps.filter(o => !o.isDeleted).map(o => <option key={o.id} value={o.id}>{o.oppId || o.title}</option>)}
-          </select>
+          <TypeaheadSelect value={oppId} onChange={id => setOppId(id || "")}
+            options={opps.filter(o => !o.isDeleted).map(o => ({ value: o.id, label: o.title || o.oppId || o.id, sub: [o.oppNo || o.oppId, o.stage].filter(Boolean).join(" · ") }))}
+            placeholder="Type to search deals… (optional)" maxResults={100} />
         </div>
         <div className="form-group"><label>Contact</label>
           <select value={contactId} onChange={e => setContactId(e.target.value)}>

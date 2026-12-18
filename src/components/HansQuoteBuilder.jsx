@@ -36,6 +36,7 @@ import { wisecargoNotesText, isWiseCargoOnly } from "../lib/quotation/wisecargoN
 import { wiseccsNotesText, isWiseCcsOnly } from "../lib/quotation/wiseccsNotes";
 import { wisehandlingNotesText, isWiseHandlingOnly } from "../lib/quotation/wisehandlingNotes";
 import { ORBIS_TERMS } from "../data/orbisQuote";
+import { TypeaheadSelect } from "./shared";
 import { computeAmc, amcRules, describeEscalation, amcTermText, LICENCE_MODEL } from "../lib/quotation/amc";
 import { saleTerms, frequencyOf, oneTimeAllowed, oneTimeTermsFor, oneTimeUnitPrice } from "../lib/quotation/saleTerms";
 import { rowOffered, licenceOffered, quoteFrequencies } from "../lib/quotation/billingTypes";
@@ -197,6 +198,16 @@ export default function HansQuoteBuilder({
   // Until the rep edits the schedule, it follows the kind of quote (see the effect below).
   const [milestonesTouched, setMilestonesTouched] = useState(Array.isArray(eh?.milestones) && eh.milestones.length > 0);
   const [saved, setSaved] = useState(null);
+
+  // The opportunity picker's choices: the deal name, with the customer, deal
+  // number and stage underneath, all searchable as you type.
+  const oppOptions = useMemo(() => opps.filter(o => !o.isDeleted || o.id === oppId).map(o => {
+    const acc = accounts.find(a => a.id === o.accountId);
+    // Same lead lookup as onPickOpp: a deal converted from a lead may have no account yet.
+    const lead = acc ? null : leads.find(l => l.id === o.sourceLeadId || (Array.isArray(o.sourceLeadIds) && o.sourceLeadIds.includes(l.id)));
+    const customer = acc?.name || lead?.company || "";
+    return { value: o.id, label: o.title || o.name || o.id, sub: [customer, o.oppNo || o.oppId, o.stage].filter(Boolean).join(" · ") };
+  }), [opps, accounts, leads, oppId]);
 
   // Resolve party from the picked opportunity. The app's opportunities
   // link to an account (existing customer) and/or a source lead (new).
@@ -874,10 +885,14 @@ export default function HansQuoteBuilder({
               <div className="form-row">
                 <div className="form-group" style={{ flex: 1 }}>
                   <label>Opportunity<Req /></label>
-                  <select value={oppId} onChange={e => onPickOpp(e.target.value)}>
-                    <option value="">— Select opportunity —</option>
-                    {opps.map(o => <option key={o.id} value={o.id}>{o.title || o.name || o.id}</option>)}
-                  </select>
+                  {/* Type to search: by deal name, customer, deal number or stage. */}
+                  <TypeaheadSelect
+                    value={oppId}
+                    onChange={(id) => onPickOpp(id || "")}
+                    options={oppOptions}
+                    placeholder="Type to search: deal, customer or number…"
+                    maxResults={100}
+                  />
                 </div>
                 <div className="form-group" style={{ width: 150 }}>
                   <label>Segment</label>
