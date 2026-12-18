@@ -18,6 +18,7 @@ import { CSS } from "./styles";
 // Supabase integration
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
 import { withLocalTestData } from "./data/localTestData.js";
+import { recordLocalVersions, LOCAL_STORE_KEY as QUOTE_HISTORY_KEY } from "./lib/quotation/quoteHistory";
 import { loadAllData, subscribeToAll, signOut as supabaseSignOut, seedSupabase, insertRecord, updateRecord, deleteRecord, restoreRecord, loadDeleted, loadSettings, saveSettings, saveAiConfig, subscribeToSettings, batchUpsert } from "./lib/db";
 import { DEFAULT_AI_CONFIG } from "./utils/ai";
 
@@ -1203,6 +1204,21 @@ export default function SmartCRM() {
     }
     prevRef.current = { ...syncModules };
   }, [syncModules]);
+
+  // Quote history in local test mode (no database): keep each saved state of
+  // every quote in this browser, as the quotation_versions trigger does on
+  // the live CRM (supabase/quotation_versions_v1.sql).
+  const prevQuotesForHistory = useRef(null);
+  useEffect(() => {
+    if (isSupabaseConfigured) return;
+    const prev = prevQuotesForHistory.current;
+    prevQuotesForHistory.current = quotes;
+    try {
+      const store = JSON.parse(localStorage.getItem(QUOTE_HISTORY_KEY) || "{}");
+      const { store: next, changed } = recordLocalVersions(store, quotes, { by: currentUser || "", prevQuotes: prev || [] });
+      if (changed) localStorage.setItem(QUOTE_HISTORY_KEY, JSON.stringify(next));
+    } catch { /* storage full or blocked: local history is best effort */ }
+  }, [quotes]);
 
   // ── Supabase: Load data from cloud on mount ──
   const [dbReady, setDbReady] = useState(!isSupabaseConfigured);

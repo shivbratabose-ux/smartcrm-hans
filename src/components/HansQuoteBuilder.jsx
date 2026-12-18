@@ -46,6 +46,7 @@ import { toLocalISODate } from "../utils/helpers";
 import { allocateDocNo } from "../lib/db";
 import { newQuoteId, nextQuoteNo, officeOf } from "../lib/quotation/docNumbers";
 import { HOSTING_OPTIONS, HOSTING_LABEL } from "../lib/quotation/handover";
+import { diffQuotes, summarizeDiff } from "../lib/quotation/quoteHistory";
 import { quoteProductOptions, rowSections, productsFromOpp, productsFromLines, productIdOfRow, lineForRow, chipLabel, rowPriceHint } from "../lib/quotation/quoteProducts";
 
 const today = () => toLocalISODate();
@@ -688,8 +689,23 @@ export default function HansQuoteBuilder({
     };
     // Edit → replace by id (preserving other fields like changeLog/emailLog);
     // create → append.
-    if (isEdit && repriced) quote.changeLog = [...(editQuote.changeLog || []), { id: `ce_${Date.now()}`, at: new Date().toISOString(), by: currentUser, field: "pricing", from: "rates agreed on the quote", to: "current price list", note: "Re-priced from the Pricing Master" }];
-    if (isEdit) setQuotes(p => p.map(r => r.id === id ? { ...r, ...quote } : r));
+    // An edit adds to the quote's change log as it is now (an approval or a
+    // customer accept may have landed while the builder was open): what it
+    // changed (the History panel has the line-by-line before → after), and a
+    // re-price.
+    if (isEdit) {
+      const at = new Date().toISOString();
+      setQuotes(p => p.map(r => {
+        if (r.id !== id) return r;
+        const next = { ...r, ...quote };
+        const d = diffQuotes(r, next);
+        const added = [
+          ...(repriced ? [{ id: `ce_${Date.now()}`, at, by: currentUser, field: "pricing", from: "rates agreed on the quote", to: "current price list", note: "Re-priced from the Pricing Master" }] : []),
+          ...(d.hasChanges ? [{ id: `ce_${Date.now()}_e`, at, by: currentUser, field: "quote", from: "", to: summarizeDiff(d, { currency }), note: "" }] : []),
+        ];
+        return { ...next, changeLog: [...(r.changeLog || []), ...added] };
+      }));
+    }
     else setQuotes(p => [...p, quote]);
     setSaved(quote);
   };

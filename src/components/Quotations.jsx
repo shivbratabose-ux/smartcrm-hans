@@ -18,6 +18,8 @@ import { QUOTE_CONFIG } from '../data/quotationMasters';
 import { newQuoteId, newContractId, nextQuoteNo, nextContractNo, revisionOf, sendBlockedReason, officeOf } from '../lib/quotation/docNumbers';
 import GuidedTour from './GuidedTour';
 import QuoteHandoverPanel from './QuoteHandoverPanel';
+import QuoteHistory from './QuoteHistory';
+import { diffQuotes, linesSummary } from '../lib/quotation/quoteHistory';
 import { printHansQuote } from '../lib/quotation/printQuote';
 import { levelApproverIds } from '../lib/quotation/commercial';
 import { engineLineView, engineGst, engineProductIds } from '../lib/quotation/engineLineView';
@@ -672,6 +674,7 @@ function Quotations({aiConfig=null,quotes,setQuotes,accounts,contacts,opps,leads
   },[]);
   const [form,setForm]=useState(BLANK_QUOTE);
   const [detail,setDetail]=useState(null);
+  const [historyId,setHistoryId]=useState("");  // quote whose History panel is open
   const [confirm,setConfirm]=useState(null);
   // sendEmailModal: when set, opens SendEmailModal pre-filled with the quote
   // template + the quote's account contact's email + accept link.
@@ -1581,10 +1584,11 @@ It is finalised in Billing and posted to Collections, so Billing will not bill i
       const b=next?.[k]??"";
       if(String(a)!==String(b)) out.push({id:uid(),at,by:currentUser,field:k,from:String(a),to:String(b),note:""});
     });
-    // Detect line-item count changes (cheap signal for "items edited")
+    // Line items: what changed (the History panel has the line-by-line detail).
     const aLen=Array.isArray(prev?.items)?prev.items.length:0;
     const bLen=Array.isArray(next?.items)?next.items.length:0;
-    if(aLen!==bLen) out.push({id:uid(),at,by:currentUser,field:"items",from:`${aLen} line(s)`,to:`${bLen} line(s)`,note:""});
+    const lines=linesSummary(diffQuotes({items:prev?.items},{items:next?.items}).lines);
+    if(lines) out.push({id:uid(),at,by:currentUser,field:"items",from:aLen!==bLen?`${aLen} line(s)`:"",to:lines,note:""});
     return out;
   };
 
@@ -2507,6 +2511,12 @@ It is finalised in Billing and posted to Collections, so Billing will not bill i
         <Pagination {...pg}/>
       </div>
 
+      {/* History: every saved version of the quote and its revisions, with a before → after comparison */}
+      {historyId&&(()=>{
+        const hq=quotes.find(q=>q.id===historyId);
+        return hq?<QuoteHistory quote={hq} chain={buildChain(hq)} accounts={accounts} contacts={contacts} onClose={()=>setHistoryId("")}/>:null;
+      })()}
+
       {/* Detail Modal */}
       {detail&&(
         <Modal title={`${detail._quoteId} – ${detail.title}`} onClose={()=>setDetail(null)} size="xl" footer={<>
@@ -2515,6 +2525,7 @@ It is finalised in Billing and posted to Collections, so Billing will not bill i
             <button className="btn btn-sec btn-sm" title="Proforma invoice (no GST)" onClick={()=>printQuote(detail,"proforma")}>Proforma</button>
             {isManager && <button className="btn btn-sm" style={{background:"#FEF3C7",color:"#92400E",border:"1px solid #FDE68A"}} title="Internal copy with cost & margin" onClick={()=>printQuote(detail,"internal")}>Internal</button>}
             <button className="btn btn-sec btn-sm" title="Government format" onClick={()=>printQuote(detail,"government")}>Govt</button>
+            <button className="btn btn-sec btn-sm" title="Every saved version: who changed what, and when" onClick={()=>setHistoryId(detail.id)}><History size={13}/>History</button>
           </div>
           <button className="btn btn-sec btn-sm" onClick={()=>setDetail(null)}>Close</button>
           {/* Email Quote — opens SendEmailModal pre-filled with the quote
@@ -2663,7 +2674,7 @@ It is finalised in Billing and posted to Collections, so Billing will not bill i
             if(chain.length<=1) return null;
             return (
               <div style={{marginTop:10,background:"#F5F3FF",border:"1px solid #DDD6FE",padding:"10px 12px",borderRadius:8,fontSize:12,color:"var(--text2)"}}>
-                <div style={{fontSize:11,fontWeight:700,color:"#6D28D9",marginBottom:6,letterSpacing:"0.5px",display:"flex",alignItems:"center",gap:6}}><GitBranch size={12}/>REVISION CHAIN ({chain.length} versions)</div>
+                <div style={{fontSize:11,fontWeight:700,color:"#6D28D9",marginBottom:6,letterSpacing:"0.5px",display:"flex",alignItems:"center",gap:6}}><GitBranch size={12}/>REVISION CHAIN ({chain.length} versions)<button type="button" className="btn btn-sec btn-sm" style={{marginLeft:"auto",fontSize:11,padding:"2px 8px"}} onClick={()=>setHistoryId(detail.id)}>Compare versions</button></div>
                 <div style={{display:"flex",flexWrap:"wrap",alignItems:"center",gap:6}}>
                   {chain.map((c,i)=>(
                     <span key={c.id} style={{display:"inline-flex",alignItems:"center",gap:4}}>
@@ -2704,7 +2715,7 @@ It is finalised in Billing and posted to Collections, so Billing will not bill i
           {/* Change log */}
           {Array.isArray(detail.changeLog)&&detail.changeLog.length>0&&(
             <div style={{marginTop:10,background:"#F8FAFC",border:"1px solid var(--border)",padding:"10px 12px",borderRadius:8,fontSize:12,color:"var(--text2)",maxHeight:200,overflowY:"auto"}}>
-              <div style={{fontSize:11,fontWeight:700,color:"var(--text)",letterSpacing:"0.5px",display:"flex",alignItems:"center",gap:6,marginBottom:6}}><History size={12}/>CHANGE LOG ({detail.changeLog.length})</div>
+              <div style={{fontSize:11,fontWeight:700,color:"var(--text)",letterSpacing:"0.5px",display:"flex",alignItems:"center",gap:6,marginBottom:6}}><History size={12}/>CHANGE LOG ({detail.changeLog.length})<button type="button" className="btn btn-sec btn-sm" style={{marginLeft:"auto",fontSize:11,padding:"2px 8px"}} onClick={()=>setHistoryId(detail.id)}>Full history</button></div>
               <table style={{width:"100%",fontSize:11}}>
                 <thead><tr style={{textAlign:"left",color:"var(--text3)"}}><th style={{padding:"2px 4px"}}>When</th><th style={{padding:"2px 4px"}}>Who</th><th style={{padding:"2px 4px"}}>Field</th><th style={{padding:"2px 4px"}}>Change</th></tr></thead>
                 <tbody>
